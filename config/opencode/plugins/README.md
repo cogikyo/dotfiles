@@ -2765,14 +2765,38 @@ Mail, schedules and running work can still start turns.
 New builds, step launches, idle resumes, sessions and Publish wait for release.
 Plan approval still records the choice, but unused Go choices ask again after release.
 Publish asks again even if you tap Go later on a card that first opened at or before release.
-Chat and Unpark leave the project hold intact.
+Unpark and ordinary chat leave the project hold intact.
 The server spaces quiet checkpoints at least 30 seconds apart and coordinator wakes at least 20 seconds apart.
 **Check wake peer** means the expected result is unverified. **Check handoff** means a wake needs attention.
 
 The Sessions plugin stores all groups and command receipts in `snooze` in its KV.
 `$XDG_STATE_HOME/opencode/snooze-control.json` selects `mode` (`full` or `release`) and a fresh `generation` for each change.
-Switch to `release` first, then release active groups and dismiss outstanding proposals.
+To let ROOT PM release groups in either mode, set the optional `release_root` to that open Collab session’s ID locally.
+It must be an active PM, not a fork. A title or scope grants nothing.
+Remove `release_root` and change `generation` to disable that tool before reverting the plugin.
+To retire Project Snooze itself, switch to `release` first, then release active groups and dismiss outstanding proposals.
 Remove the file only after pending commands and wakes drain. Removing it disables release too, but keeps enforcement and delivery.
+
+**Release by reason.** In Lab, use a thread with no open plan card.
+Lab can attach the plan to an ordinary message. Messages tied to a plan or post cannot release groups.
+Send ROOT PM one of these lines alone as a steer, without attachments:
+
+- `Release all projects snoozed to save usage` accepts any case and an optional final period.
+  For a new pause just to save usage, use `Save usage.` as the reason.
+  The server recognizes a few clear phrasings and skips the rest.
+- `Release all projects snoozed for exactly [saved reason]` matches the full reason, including case and punctuation.
+  Keep the brackets. The reason itself cannot contain square brackets.
+
+ROOT PM reads `tools.opencode.snoozed({})` and passes its `usage` list unchanged as `groups` to `tools.opencode.snooze_release({ groups })` for the usage command.
+For an exact reason, pass each matching group’s `id` and `revision` instead.
+Only fully visible active manual groups qualify.
+Report the exclusions, even when the list is empty.
+
+Intervening mail, a stale selection or a matching hold added after the server took the prompt blocks the whole release.
+On Lab the hold must also predate or match the page snapshot.
+The check trusts OpenCode’s authenticated human prompt convention, not proof of who used the socket.
+Check the roster if the outcome is unknown. Never replay a request, including after a reload.
+Release leaves other holds in place and neither approves nor starts work. A pending wake does not mean anyone received it.
 
 **Before a downgrade**, keep the Snooze-aware plugin even with zero groups.
 An older reader can revive a retired Go or lose newer choices.

@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { Form } from "@opencode/schema/form";
 import { Option, Schema } from "effect";
 import { opened } from "../mail/store.ts";
@@ -18,7 +19,7 @@ const prompt = `
     FROM session_message WHERE session_id = ?1 AND type IN ('user','idle','location-switched','compaction')
     ORDER BY seq DESC LIMIT 1
   )
-  SELECT id, seq, data ->> '$.text' AS text, menu, held, data -> '$.metadata.parkQuestions' AS cards,
+  SELECT id, seq, time_created AS delivered, data, data ->> '$.text' AS text, menu, held, data -> '$.metadata.parkQuestions' AS cards,
     EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1) AS waiting
   FROM latest WHERE ${humanInput("data", "lab")}
     AND (SELECT id FROM session_message WHERE session_id = ?1 AND type = 'assistant'
@@ -41,6 +42,8 @@ type Turn = { sessionID: string; messageID: string };
 type Instruction = {
   id: string;
   seq: number;
+  delivered: number;
+  data: string;
   text: string | null;
   menu: number | null;
   held: number | null;
@@ -48,11 +51,15 @@ type Instruction = {
   waiting: number;
 };
 
+export function current(db: Database, { sessionID, messageID }: Turn) {
+  return db.query<Instruction, [string, string]>(prompt).get(sessionID, messageID);
+}
+
 function instruction(file: string, { sessionID, messageID }: Turn) {
   if (!messageID) return;
   return opened(file, (db) => {
     return db.transaction(() => {
-      const row = db.query<Instruction, [string, string]>(prompt).get(sessionID, messageID);
+      const row = current(db, { sessionID, messageID });
       if (row?.menu && row.held) {
         if (halted(db, sessionID, row))
           throw new Error("session_park: the session was stopped before this pick could apply");

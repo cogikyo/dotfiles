@@ -1,5 +1,7 @@
 import type { Database } from "bun:sqlite";
-import { Schema } from "effect";
+import type { ToolContext } from "@opencode/plugin/promise/tool";
+import { Option, Schema } from "effect";
+import { isDeepStrictEqual } from "node:util";
 import { discussions } from "../../focus/discussion.ts";
 import { located } from "../../mail/receipts.ts";
 import { tryReserveAdmission } from "../../publish/pending.ts";
@@ -21,8 +23,18 @@ import {
   type Write,
 } from "./ledger.ts";
 import { relinquish } from "./proof.ts";
+import { exclusion, instructions, type Request } from "./release.ts";
 import { checksum, cycles, project, revision, roster, snapshot, visible, type Fact, type Facts } from "./roster.ts";
-import { Command, type Action, type Control, type Outcome, type Proposal, type Wake } from "./terms.ts";
+import {
+  Batch,
+  Command,
+  type Action,
+  type Control,
+  type Outcome,
+  type Proposal,
+  type Report,
+  type Wake,
+} from "./terms.ts";
 
 type Start = Extract<Action, { action: "start" }>;
 type Checked = { db: Database; ledger: Ledger; facts: Facts; control: Control };
@@ -30,6 +42,7 @@ type Result = Ledger | "refused" | "stale";
 const ids = (group?: Group) => group?.members.map(({ id }) => id) ?? [];
 const forget = (ledger: Ledger, group?: Group) => ledger.groups.filter((one) => one !== group);
 const decode = Schema.decodeUnknownOption(Command, { onExcessProperty: "error" });
+const batch = Schema.decodeUnknownOption(Batch, { onExcessProperty: "error" });
 const workflow = namespace("workflow");
 const approvals = `
   SELECT (SELECT value ->> '$.approval' FROM kv WHERE key='${workflow}flow/'||?1) AS approval,
@@ -194,7 +207,7 @@ function start(
   return { ...next, returns, groups: [...next.groups, group] };
 }
 
-function decide(checked: Checked, { sessionID, snooze }: Command): Result {
+function decide(checked: Checked, { sessionID, snooze }: Pick<Command, "sessionID" | "snooze">): Result {
   const { ledger, facts, control } = checked;
   if (!facts.has(sessionID)) return "stale";
   const ref = snooze.action === "start" ? snooze.replace : snooze;
@@ -241,6 +254,80 @@ export function locked<T>(roots: string[], run: () => Promise<T>): Promise<T> {
   const next = (index: number): Promise<T> =>
     index === ordered.length ? run() : serial(ordered[index], () => next(index + 1));
   return next(0);
+}
+
+type Done = Extract<Report, { outcome: "done" }>;
+
+function releaseAll(checked: Checked, input: Batch, { id, at, matches }: Request) {
+  const { control, facts, ledger } = checked;
+  const selected = new Map(input.groups.map((row) => [row.id, row.revision]));
+  const digest = hash([...selected].toSorted(([a], [b]) => a.localeCompare(b)));
+  const prior = ledger.receipts.find((receipt) => receipt.id === id);
+  if (prior) return prior.digest === digest && prior.outcome === "done" ? "replay" : "refused";
+  const groups: Done["groups"][number][] = [];
+  const skipped: Done["skipped"][number][] = [];
+  let next = ledger;
+  for (const group of ledger.groups) {
+    const view = visible(group, facts, control);
+    if (!view) continue;
+    const { id: groupID, members } = view;
+    const reason = exclusion(view, matches);
+    if (reason) {
+      skipped.push({ id: groupID, reason });
+      continue;
+    }
+    if (group.since <= 0 || group.since > at || selected.get(groupID) !== view.revision) return "stale";
+    selected.delete(groupID);
+    const result = decide(
+      { ...checked, ledger: next },
+      {
+        sessionID: members[0],
+        snooze: { action: "release", scope: "group", id: groupID, revision: view.revision },
+      },
+    );
+    if (typeof result === "string") return result;
+    next = result;
+    groups.push({
+      id: groupID,
+      revision: view.revision,
+      owner_id: group.owner,
+      members,
+      released: true,
+      wake: "pending",
+    });
+  }
+  if (selected.size) return "stale";
+  const receipt = { id, digest, outcome: "done" as const };
+  return {
+    next: { ...next, receipts: [...next.receipts, receipt] },
+    output: { outcome: "done" as const, groups, skipped },
+  };
+}
+
+export function releases(file: string, write: Write) {
+  const { prompt, request } = instructions();
+  const release = async (raw: Batch, call: ToolContext): Promise<Report> => {
+    const input = Option.getOrUndefined(batch(raw));
+    if (!input) return { outcome: "refused" };
+    return write(async (ledger, save) => {
+      const selected = new Set(input.groups.map(({ id }) => id));
+      const roots = ledger.groups.filter(({ id }) => selected.has(id)).flatMap(ids);
+      return locked(roots, async () => {
+        const result = snapshot(file, (db) => {
+          const control = mode();
+          const facts = roster(db, ledger);
+          const command = request(db, call, control, facts.get(call.sessionID));
+          if (!command) return "refused";
+          const decision = releaseAll({ db, ledger, facts, control }, input, command);
+          return isDeepStrictEqual(control, mode()) ? decision : "stale";
+        });
+        if (typeof result === "string") return { outcome: result };
+        await save(result.next);
+        return result.output;
+      });
+    });
+  };
+  return { prompt, release };
 }
 
 export function commands(file: string, write: Write) {

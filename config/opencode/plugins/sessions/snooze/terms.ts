@@ -4,7 +4,11 @@ import { RootID as SessionID } from "../../focus/rpc.ts";
 const RootID = SessionID.check(Schema.makeFilter((id) => !id.startsWith("ses_aut_")));
 export const ID = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,64}$/u));
 const commandID = Schema.String.check(Schema.isPattern(/^(?!\.{1,2}$)[a-zA-Z0-9._:-]{1,128}$/u));
-export const Control = Schema.Struct({ mode: Schema.Literals(["full", "release"]), generation: ID });
+export const Control = Schema.Struct({
+  mode: Schema.Literals(["full", "release"]),
+  generation: ID,
+  release_root: Schema.optionalKey(RootID),
+});
 export type Control = typeof Control.Type;
 const line = (length: number) =>
   Schema.Trimmed.check(
@@ -67,6 +71,26 @@ export type Outcome = typeof Outcome.Type;
 const result = Schema.toStandardSchemaV1(Schema.Struct({ outcome: Outcome }));
 const strict = { parseOptions: { onExcessProperty: "error" } } as const;
 const group = { ...ref, members: roots.check(Schema.isMinLength(1)) };
+export const Batch = Schema.Struct({
+  groups: Schema.Array(Schema.Struct(ref)).check(
+    Schema.isBetweenLength(1, 1000),
+    Schema.makeFilter((rows) => unique(rows.map(({ id }) => id))),
+  ),
+});
+export type Batch = typeof Batch.Type;
+export const Report = Schema.Union([
+  Schema.Struct({
+    outcome: Schema.Literal("done"),
+    groups: Schema.Array(
+      Schema.Struct({ ...group, owner_id: RootID, released: Schema.Literal(true), wake: Schema.Literal("pending") }),
+    ),
+    skipped: Schema.Array(
+      Schema.Struct({ id: ID, reason: Schema.Literals(["partial", "proposed", "time", "qa", "blocked", "other"]) }),
+    ),
+  }),
+  Schema.Struct({ outcome: Schema.Literals(["refused", "stale", "replay", "unknown"]) }),
+]);
+export type Report = typeof Report.Type;
 const full = { ...group, owner_id: RootID, why: Why, wake: Wake };
 const Group = Schema.Union([
   Schema.Struct({ ...full, phase: Schema.Literal("proposed") }),
@@ -89,6 +113,7 @@ export const Roster = Schema.Struct({
   groups: Schema.Array(Group),
 });
 export type Roster = typeof Roster.Type;
+export const Snoozed = Schema.Struct({ ...Roster.fields, usage: Schema.Array(Schema.Struct(ref)) });
 export const methods = {
   snoozes: {
     input: Schema.toStandardSchemaV1(Schema.Struct({ rootIDs: roots }), strict),

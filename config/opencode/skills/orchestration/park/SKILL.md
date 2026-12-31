@@ -61,6 +61,7 @@ If Cullyn declines, park again without repeating the offer.
 An active Owner can use `tools.opencode.snooze_propose` once for its own project.
 Give the exact `members` root IDs including yourself, a one-line `why` and a `wake`.
 Choose `manual`, `qa` with `qa_on: "desk"`, `time` with `until` in UTC, or `blocked` with `blocked_on` and the exact `condition`.
+For a manual pause just to save usage, use `Save usage.` as `why`.
 Only Cullyn’s pick applies the hold. Do not repeat a dismissed proposal.
 
 Owners and PMs can read `tools.opencode.snoozed`.
@@ -71,6 +72,25 @@ If a PM’s request replaces the Owner’s, verify the result again and reply to
 Do not repeat the work or forward the old reply.
 Never substitute a Park reply, wake the group yourself or infer release from chat.
 On release check remaining holds and approvals. Unused Go choices ask again.
+
+**ROOT PM only:** use `tools.opencode.snooze_release` in `execute` only on Cullyn’s current direct steer, alone with no attachments.
+The local `release_root` in `snooze-control.json` must pin this open Collab PM by ID.
+Removing the pin with a fresh `generation` disables this route. Never change it to grant yourself access.
+In Lab, use a thread with no open plan card. Lab can attach the plan to a message.
+Messages tied to a plan or post and requests followed by mail cannot release groups.
+
+Read `tools.opencode.snoozed({})` first. Pass `{ groups }` as follows:
+
+- `Release all projects snoozed to save usage` accepts any case and an optional final period.
+  Use the returned `usage` list unchanged as `groups`. Never guess from a mention of usage.
+- `Release all projects snoozed for exactly [saved reason]` requires the entire `why`, case and punctuation intact, with no square brackets in the reason.
+  Pass `{ id, revision }` for every matching active, fully visible `manual` group.
+
+Leave proposals, time, QA, peer waits and individual parks alone.
+Never act on a quote, queue, relay or past request.
+Report exclusions even if nothing matches. Otherwise call once and report the receipt too.
+If stale or unknown, recheck the roster without replaying the request.
+Release approves and starts no work. A pending wake is not delivery.
 
 ## Quiet waits
 

@@ -2,13 +2,14 @@ import type { Plugin } from "@opencode/plugin";
 import { Schema } from "effect";
 import type { Park } from "../park.ts";
 import { active, automated, leads } from "../roles.ts";
-import { commands } from "./actions.ts";
+import { commands, releases } from "./actions.ts";
 import { checkpoint } from "./checkpoint.ts";
 import { key } from "./key.ts";
 import { writer } from "./ledger.ts";
 import { notice, recovery, remember } from "./recovery.ts";
+import { exclusion } from "./release.ts";
 import { attention, list } from "./roster.ts";
-import { Proposal, Roster, type Command } from "./terms.ts";
+import { Batch, Proposal, Report, Snoozed, type Command } from "./terms.ts";
 
 const instances = Symbol.for("opencode.snooze.workers");
 const host = globalThis as typeof globalThis & { [instances]?: Map<string, Set<() => void>> };
@@ -18,6 +19,7 @@ export function projects(ctx: Plugin.Context, file: string, emit: () => Promise<
   const warn = () => fail(new Error("Project Snooze state unavailable. Recheck before taking action."));
   const write = writer(ctx, file, () => void emit().catch(warn));
   const { pick, receipt, propose } = commands(file, write);
+  const { prompt, release } = releases(file, write);
   const { onInput, sweep } = recovery(ctx, file, write, warn);
   const compact = checkpoint(ctx, file, write);
   const exists = async () => (await ctx.storage.get(key)) !== undefined;
@@ -57,8 +59,9 @@ export function projects(ctx: Plugin.Context, file: string, emit: () => Promise<
       if (!sites.size) workers.delete(file);
     };
   };
-  const tools = () =>
-    ctx.tool.transform((editor) => {
+  const tools = async () => {
+    await ctx.session.hook("prompt", prompt);
+    await ctx.tool.transform((editor) => {
       editor.add({
         name: "snooze_propose",
         description:
@@ -80,19 +83,50 @@ export function projects(ctx: Plugin.Context, file: string, emit: () => Promise<
       editor.add({
         name: "snoozed",
         description:
-          "Owner and PM read-only Project Snooze roster. Only Cullyn can apply, change or release a group. Check any recovery signal with him; do not wake members.",
+          "Owner and PM read-only Project Snooze roster. `usage` lists the exact candidates to save usage. Only the pinned ROOT PM can use snooze_release on Cullyn's direct command. Do not wake members.",
         options: { namespace: "opencode", codemode: true },
         input: Schema.Struct({}),
-        output: Roster,
+        output: Snoozed,
         execute: async (_, context) => {
           const caller = await ctx.session.get({ sessionID: context.sessionID });
           if (!leads(caller) || automated(caller, context))
             throw new Error("Only active Owners and PMs can read this roster.");
-          const output = list(file);
+          const roster = list(file);
+          const usage = roster.groups
+            .filter((group) => !exclusion(group))
+            .map(({ id, revision }) => ({ id, revision }));
+          const output = { ...roster, usage };
+          return { output, content: JSON.stringify(output) };
+        },
+      });
+      editor.add({
+        name: "snooze_release",
+        description:
+          "Pinned ROOT PM only. Load park. On Cullyn's fresh direct command, pass snoozed().usage unchanged as groups for usage, or every matching active, full manual {id, revision} for an exact reason. A pending wake is not delivery. No work or approval.",
+        options: { namespace: "opencode", codemode: true },
+        input: Batch,
+        output: Report,
+        execute: async (input, context) => {
+          const caller = await ctx.session.get({ sessionID: context.sessionID });
+          if (
+            caller.id !== context.sessionID ||
+            caller.fork ||
+            (caller.agent !== undefined && caller.agent !== "collab") ||
+            caller.metadata?.automation !== undefined ||
+            automated(caller, context) ||
+            active(caller)?.role !== "coordinator" ||
+            context.agent !== "collab"
+          )
+            throw new Error("Only the pinned ROOT PM can release projects on a direct request.");
+          const output = await release(input, context).catch(() => {
+            warn();
+            return { outcome: "unknown" as const };
+          });
           return { output, content: JSON.stringify(output) };
         },
       });
     });
+  };
   const context = async (id: string) => {
     try {
       if (!(await exists())) return;
