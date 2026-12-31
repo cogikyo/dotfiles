@@ -33,7 +33,6 @@ import { serial as exclusive } from "../sessions/writes.ts";
 import { offer, preflight, vet } from "./offer.ts";
 import { children, type Child } from "./progress.ts";
 import { flowKey, involvedAt, reviews, reviewStatus, serial, unsettled } from "./review.ts";
-import { routePlan } from "./routing.ts";
 import { api, caps, Roots, type State } from "./rpc.ts";
 import { resolve, vault } from "./ship.ts";
 import {
@@ -394,7 +393,6 @@ export default Plugin.define({
             );
           const seats = workflow.seats.filter(({ n }) => !settled(next, n));
           await promise(seated(ctx, { ...workflow, seats }));
-          await routePlan(top, source, flow.source);
           const links = relink(flow, next, await lanes(flow, { strict: true }));
           was = await finishing(top, flow, next);
           const { approval: _, ...rest } = next;

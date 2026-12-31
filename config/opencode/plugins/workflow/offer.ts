@@ -236,7 +236,6 @@ export function offer(
   before: Flow | undefined,
   source: string,
   id: string = Form.ID.create(),
-  summary?: string,
   editable?: Proposal["editable"],
 ) {
   const next = start(before, source);
@@ -247,7 +246,7 @@ export function offer(
     if (topic(headline) === headline && Bun.stringWidth(headline) > titled)
       throw new Error(`Give "${headline}" a short title of at most ${titled} cells before ": ".`);
   }
-  const card = proposal(summary === undefined ? parsed : { ...parsed, summary });
+  const card = proposal(parsed);
   const seats = steps
     .flatMap(({ n, owner }) => {
       if (owner.kind !== "lane") return [];

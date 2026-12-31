@@ -61,7 +61,6 @@ import { readProviderStats } from "./stats.ts";
 import { projects } from "./snooze/server.ts";
 import { idleGroups } from "./snooze/roster.ts";
 import { opening, stops } from "./stops.ts";
-import { switching } from "./switches.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
 import { releases } from "./unpark.ts";
 import { timers } from "./wait.ts";
@@ -449,7 +448,6 @@ export default Plugin.define({
     const parking = timers(ctx, store, fail, project.handBack);
     const asks = proposals(ctx, store, parking, fail);
     const aligned = alignment(ctx, store, fail, log);
-    const switches = switching(ctx, store, aligned, fail);
     const unparks = releases(ctx, store, parking, fail);
     const posted = notices(ctx.storage, fail, parkNotice);
     const controller = new AbortController();
@@ -530,7 +528,6 @@ export default Plugin.define({
     };
     const rpc = await ctx.rpc.register(api, {
       ...project.handlers,
-      ...switches.handlers,
       setRole: async (change) => (await assign(change)).saved,
       limited: async ({ roots }) => limited(store, roots),
       stops: async ({ roots }) => stops(store, roots),
@@ -1033,7 +1030,7 @@ export default Plugin.define({
     })().catch(fail);
     asks.start();
     const stopProjects = project.start();
-    const stopSwitches = switches.start();
+    aligned.start();
     const stopChecks = checks(ctx, store, fail).start();
     rearm();
     if (ctx.location) void restarts.adopt().catch(fail);
@@ -1043,7 +1040,6 @@ export default Plugin.define({
       controller.abort();
       restarts.close();
       stopProjects();
-      stopSwitches();
       stopChecks();
       asks.close();
       aligned.close();

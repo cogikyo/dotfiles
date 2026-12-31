@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, onTestFinished, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { Effect, Schema } from "effect";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -87,7 +87,8 @@ async function setup(afterWrite?: (past: Session) => void) {
   const previous = process.env.OPENCODE_DB;
   process.env.OPENCODE_DB = file;
   try {
-    await Effect.runPromise(Effect.promise(async () => Reflect.apply(plugin.setup, plugin, [ctx])));
+    const close = await Effect.runPromise(Effect.promise(async () => Reflect.apply(plugin.setup, plugin, [ctx])));
+    onTestFinished(() => close?.());
   } finally {
     if (previous === undefined) delete process.env.OPENCODE_DB;
     else process.env.OPENCODE_DB = previous;

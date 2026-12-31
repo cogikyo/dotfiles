@@ -1,11 +1,8 @@
-import { bytes } from "../workflow/rpc.ts";
 import { exempt, formatDaily, verdict } from "./burn.ts";
 import { inspectProviderCache, type ProviderCacheView } from "./cache.ts";
 import { deepseek, freeBlock, freeRoutes, readFree, subq } from "./free.ts";
-import { guidance } from "./guidance.ts";
 import { isTarget, overclocked } from "./overclock.ts";
 import { usageProviderList, type UsageProviderSpec } from "./providers.ts";
-import { readRouting } from "./routing.ts";
 import type {
   Projection,
   Status,
@@ -35,14 +32,11 @@ async function inspectAll(now: number) {
 }
 
 export async function readUsageStatus(now = Date.now()): Promise<Status> {
-  const [providers, routing] = await Promise.all([inspectAll(now), readRouting(now)]);
-  const status = {
+  const providers = await inspectAll(now);
+  return {
     observedAt: isoTime(now) ?? new Date().toISOString(),
     providers: providers.map(({ provider, view, overclock }) => providerStatus(provider, view, now, overclock)),
   };
-  if (!routing) return status;
-  const result = { ...status, routing };
-  return bytes(result) <= 32 * 1024 ? result : status;
 }
 
 export function providerStatus(
@@ -148,7 +142,7 @@ const freeLabels: readonly (readonly [string, string])[] = [
 ];
 
 export async function renderUsageStatus(now = Date.now()) {
-  const [providers, free, routing] = await Promise.all([inspectAll(now), readFree(now), readRouting(now)]);
+  const [providers, free] = await Promise.all([inspectAll(now), readFree(now)]);
 
   return [
     "Cached provider headroom (read-only; stale/error/unknown values are not current):",
@@ -162,7 +156,6 @@ export async function renderUsageStatus(now = Date.now()) {
         ? [`${id}: observed cooldown until ${new Date(outcome.resetAt).toISOString()}`]
         : [],
     ),
-    ...(routing?.note ? [guidance(routing.note)] : []),
   ].join("\n");
 }
 

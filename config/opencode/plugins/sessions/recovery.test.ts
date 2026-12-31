@@ -1,13 +1,16 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { SessionRetryDecision } from "@opencode/plugin/promise/session";
 import { Effect } from "effect";
 import { format, pick, policy, restrict, type Ref } from "../lanes/pick.ts";
 import { writeProviderCache } from "../usage/cache.ts";
+import { alignment } from "./align.ts";
+import { assign, observe, replace, resolved } from "./choices.ts";
 import { recovery } from "./recovery.ts";
 import { picks } from "./picks.ts";
 import { timers } from "./wait.ts";
+import { serial } from "./writes.ts";
 
 const astra = { providerID: "openai", id: "gpt-6.3-astra", variant: "xhigh" };
 const neon = { providerID: "agy", id: "gemini-4-neon", variant: "xhigh" };
@@ -223,6 +226,79 @@ test("a failed primary switches in place and exhausts the queue without parking 
       throw new Error("parked a child");
     },
   } as never);
+});
+
+async function root() {
+  const { ctx, session, switched } = await harness("collab");
+  const location = { directory: dir };
+  Object.assign(session, { location, time: { created: 1, busy: 2, idle: 3 } });
+  db.run("ALTER TABLE session_message ADD COLUMN time_created INTEGER");
+  const moved = Promise.withResolvers<void>();
+  const host = {
+    ...ctx,
+    app: { channel: "dev" },
+    location,
+    session: {
+      ...ctx.session,
+      switchModel: async (input: { model: Ref }) => {
+        db.run("INSERT INTO session_message VALUES ('move', ?, 'model-switched', ?, 2, ?)", [
+          session.id,
+          JSON.stringify({ previous: session.model, model: input.model }),
+          Date.now() + 1,
+        ]);
+        await ctx.session.switchModel(input);
+        moved.resolve();
+      },
+    },
+  };
+  const file = `${dir}/db`;
+  const previous = process.env.OPENCODE_DB;
+  process.env.OPENCODE_DB = file;
+  onTestFinished(() => {
+    if (previous === undefined) delete process.env.OPENCODE_DB;
+    else process.env.OPENCODE_DB = previous;
+  });
+  return { host, file, session, switched, moved };
+}
+
+test("a limit-card switch keeps the default if the next session read fails", async () => {
+  const { host, session, switched } = await root();
+  session.model = neon;
+  const choice = replace(undefined, neon, crypto.randomUUID());
+  vi.spyOn(host.session, "get")
+    .mockResolvedValueOnce(structuredClone(session))
+    .mockRejectedValueOnce(new Error("read failed"));
+  const failure = await assign(host as never, session.id, astra).catch((error: unknown) => String(error));
+  expect(failure).toBe("Error: read failed");
+  expect(switched).toEqual([astra]);
+  expect(await observe(host as never, choice, session as never)).toBe(choice);
+  expect(resolved(choice, session.id)).toBe(choice);
+});
+
+test("an idle root returns to its default when capacity opens without another prompt", async () => {
+  const { host, file, session, switched, moved } = await root();
+  const aligned = alignment(host as never, file, moved.reject, () => {});
+  vi.useFakeTimers();
+  try {
+    const choice = replace(undefined, neon, crypto.randomUUID());
+    await cap(neon.providerID);
+    aligned.start();
+    vi.advanceTimersByTime(0);
+    await aligned.idle(session.id);
+    expect(switched).toEqual([]);
+    expect(vi.getTimerCount()).toBe(1);
+    await writeProviderCache(neon.providerID, {
+      fetchedAt: Date.now(),
+      usage: { id: neon.providerID, label: "Neon", windows: [{ label: "W", usedPercent: 20 }] },
+    });
+    vi.advanceTimersByTime(5_000);
+    await moved.promise;
+    await serial(session.id, async () => expect(resolved(choice, session.id)).toBe(choice));
+    expect(switched).toEqual([neon]);
+  } finally {
+    aligned.close();
+    vi.useRealTimers();
+  }
 });
 
 test("Neon's Dec 30 quota notice restarts Collab a minute after reset", async () => {

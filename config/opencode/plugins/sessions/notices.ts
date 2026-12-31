@@ -10,6 +10,8 @@ const Notice = Schema.Struct({ after: Schema.String, text: Schema.String });
 type Notice = typeof Notice.Type;
 const valid = Schema.is(Schema.Array(Notice));
 
+const prefix = "notices/";
+const key = (sessionID: string) => prefix + sessionID;
 const gone = "SELECT value AS id FROM json_each(?1) WHERE value NOT IN (SELECT id FROM session_v2)";
 
 const none =
@@ -29,13 +31,13 @@ export const parkNotice = (text: string | undefined, shown: boolean) =>
 const message = (text: string): Message => ({ role: "user", content: [{ type: "text", text }] });
 
 // Tool messages have no ID, so a notice after a tool call also waits for that call's results.
-function replay(messages: readonly Message[], sent: readonly Notice[], make: typeof message) {
+function replay(messages: readonly Message[], sent: readonly Notice[]) {
   const placed: Message[] = [];
   const due: Message[] = [];
   for (const entry of messages) {
     if (entry.role !== "tool") placed.push(...due.splice(0));
     placed.push(entry);
-    due.push(...sent.filter(({ after }) => after === entry.id).map(({ text }) => make(text)));
+    due.push(...sent.filter(({ after }) => after === entry.id).map(({ text }) => message(text)));
   }
   return [...placed, ...due];
 }
@@ -44,9 +46,7 @@ export function notices(
   storage: Plugin.Context["storage"],
   fail: (error: unknown) => void,
   render: (notice: string | undefined, shown: boolean) => string | undefined,
-  prefix = "notices/",
 ) {
-  const key = (sessionID: string) => prefix + sessionID;
   const load = async (sessionID: string) => {
     try {
       const saved = await storage.get(key(sessionID));
@@ -56,7 +56,7 @@ export function notices(
     }
   };
 
-  const place = async (request: Request, notice?: string, make = message) => {
+  const place = async (request: Request, notice?: string) => {
     const { sessionID, messages } = request;
     const saved = await load(sessionID);
     if (!saved?.length && notice === undefined) return;
@@ -66,12 +66,12 @@ export function notices(
     const stands = shown.at(-1)?.text === text;
     const after = messages.findLast(({ id }) => id !== undefined)?.id;
     if (stands || after === undefined) {
-      request.messages = replay(messages, shown, make);
-      if (!stands) request.messages.push(make(text));
+      request.messages = replay(messages, shown);
+      if (!stands) request.messages.push(message(text));
       return text;
     }
     const next = [...shown, { after, text }];
-    request.messages = replay(messages, next, make);
+    request.messages = replay(messages, next);
     if (saved) await storage.set(key(sessionID), next).catch(fail);
     return text;
   };

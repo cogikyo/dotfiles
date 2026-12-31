@@ -2,7 +2,7 @@ import type { Plugin } from "@opencode/plugin";
 import { Model } from "@opencode/schema/model";
 import { Session as Native } from "@opencode/schema/session";
 import { DateTime, Schema } from "effect";
-import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -14,7 +14,6 @@ import { known, load, loaded, place, stalled } from "./locations.ts";
 import { opus, pool } from "./picks.ts";
 import { ancestors, ancestry, conceal, flagged, type Link } from "./query.ts";
 import { claude, eligible, provider, roleOf } from "./roles.ts";
-import { CommandID, Member, Phase, Scope, SwitchRole } from "./rpc.ts";
 import { tag } from "./tags.ts";
 import { serial } from "./writes.ts";
 
@@ -43,61 +42,14 @@ const Default = Schema.Struct({
 export type Default = typeof Default.Type;
 const Pick = Schema.Struct({
   ...Selection.fields,
-  source: Schema.optional(Schema.Union([Schema.Struct({ switch: CommandID }), Schema.Struct({ rule: CommandID })])),
   standard: Schema.optional(Schema.Literal(true)),
 });
-type Layer = { pick?: typeof Pick.Encoded; prior?: Layer };
-const Prior: Schema.Codec<Layer, Layer> = Schema.suspend(() =>
-  Schema.Struct({ pick: Schema.optional(Pick), prior: Schema.optional(Prior) }),
-);
 const Local = Schema.Struct({
   seen: Schema.Int,
   pick: Schema.optional(Pick),
-  prior: Schema.optional(Prior),
-  restoredAt: Schema.optional(Schema.Finite),
   moving: Schema.optional(Schema.Struct({ after: Schema.Int, from: Schema.optional(Model.Ref), to: Model.Ref })),
 });
 type Local = typeof Local.Encoded;
-const Rule = Schema.Struct({
-  id: CommandID,
-  at: Schema.Int,
-  model: Schema.Struct({ ...Model.Ref.fields, variant: Model.VariantID }),
-});
-const Skip = Schema.Literals(["changed", "gone", "pm", "unavailable"]);
-export type Skip = typeof Skip.Type;
-const Batch = Schema.Struct({
-  ...Rule.fields,
-  scope: Scope,
-  forNew: Schema.Array(SwitchRole),
-  returnAt: Schema.optional(Schema.Int),
-  undoneAt: Schema.optional(Schema.Int),
-  phase: Phase,
-  sessions: Schema.Array(Member),
-  skipped: Schema.Record(Schema.String, Skip),
-  completed: Schema.Array(Schema.String),
-  retired: Schema.optional(Schema.Literal(true)),
-});
-export type Switch = typeof Batch.Encoded;
-const Receipt = Schema.Literals([
-  "done",
-  "default_changed",
-  "switches_changed",
-  "model_unavailable",
-  "variant_unavailable",
-  "provider_refused",
-  "nothing_to_switch",
-  "history_full",
-  "not_undoable",
-]);
-export type Receipt = typeof Receipt.Type;
-const History = Schema.Struct({
-  revision: Revision,
-  baseline: Schema.Array(Schema.Struct({ ...Rule.fields, role: SwitchRole })),
-  switches: Schema.Array(Batch),
-  receipts: Schema.Record(Schema.String, Receipt),
-});
-export type History = typeof History.Encoded;
-const history = Schema.decodeUnknownSync(Schema.fromJsonString(History));
 export const globalWrite = Symbol.for("opencode.sessions.default");
 
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Default));
@@ -154,10 +106,6 @@ export function replace(before: Default | undefined, model: Ref, revision: strin
     picks: keep ? (before.picks ?? before.revision) : undefined,
     openai: pin ?? (before?.openai !== undefined ? null : undefined),
   });
-  if (before && !keep) {
-    const { receipts } = records(before);
-    if (Object.keys(receipts).length) saveRecords(next, { revision, receipts, switches: [], baseline: [] });
-  }
   write(file("global.json"), next);
   const choice = current();
   if (choice?.revision !== revision) throw new Error("sessions: the saved default did not read back");
@@ -166,40 +114,6 @@ export function replace(before: Default | undefined, model: Ref, revision: strin
 
 export const folder = (choice: Default) => choice.picks ?? choice.revision;
 const own = (choice: Default, id: string) => file(folder(choice), `${encodeURIComponent(id)}.json`);
-let last: { name: string; ino: number; changed: number; data: History } | undefined;
-
-export function records(choice: Default): History {
-  const name = own(choice, "switches");
-  const info = statSync(name, { throwIfNoEntry: false });
-  if (!info) return { revision: folder(choice), baseline: [], switches: [], receipts: {} };
-  if (last?.name === name && last.ino === info.ino && last.changed === info.ctimeMs) return last.data;
-  const data = history(readFileSync(name, "utf8"));
-  last = { name, ino: info.ino, changed: info.ctimeMs, data };
-  return data;
-}
-
-export function saveRecords(choice: Default, data: History) {
-  const name = own(choice, "switches");
-  write(name, data);
-  const info = statSync(name);
-  last = { name, ino: info.ino, changed: info.ctimeMs, data };
-}
-
-export function pickIDs(choice: Default) {
-  return readdirSync(file(folder(choice)))
-    .filter((name) => name.startsWith("ses_") && name.endsWith(".json"))
-    .map((name) => decodeURIComponent(name.slice(0, -5)));
-}
-
-const effective = (entry: Switch) => !entry.retired && (entry.phase === "applying" || entry.phase === "active");
-
-function rule(choice: Default, role: SwitchRole, born: number) {
-  const { switches, baseline } = records(choice);
-  return (
-    switches.find((row) => effective(row) && row.at < born && row.forNew.includes(role)) ??
-    baseline.find((row) => row.role === role && row.at < born)
-  );
-}
 
 type Launch = { model: Ref; created: number };
 
@@ -209,7 +123,7 @@ export function explicit(session: Session | Native.Info): Launch | undefined {
   return { model: session.model, created: typeof at === "number" ? at : DateTime.toEpochMillis(at) };
 }
 
-export const stored = (choice: Default, id: string): Local => read(own(choice, id), local) ?? { seen: -1 };
+const stored = (choice: Default, id: string): Local => read(own(choice, id), local) ?? { seen: -1 };
 
 export function resolved(choice: Default, id: string, launch?: Launch) {
   const state = stored(choice, id);
@@ -242,13 +156,9 @@ const switched = (ctx: Plugin.Context, id: string, after: number) =>
   }));
 type Transition = ReturnType<typeof switched>[number];
 
-export function remember(choice: Default, id: string, model: Ref, entry?: Switch) {
-  const { seen, pick, prior } = stored(choice, id);
-  const next = picked(model, entry?.at);
-  write(
-    own(choice, id),
-    entry ? { seen, pick: { ...next, source: { switch: entry.id } }, prior: { pick, prior } } : { seen, pick: next },
-  );
+export function remember(choice: Default, id: string, model: Ref) {
+  const { seen } = stored(choice, id);
+  write(own(choice, id), { seen, pick: picked(model) });
 }
 
 export const busy = ({ time }: Session) => time.busy !== undefined && time.busy > (time.idle ?? -1);
@@ -267,9 +177,8 @@ async function created(
   [first]: readonly Transition[],
   home = configured,
 ) {
-  const { pick, seen, moving } = state;
-  if (moving || session.fork || session.time.created <= choice.selectedAt) return;
-  if (pick && !(pick.source && "rule" in pick.source)) return;
+  const { pick, seen } = state;
+  if (state.moving || pick || session.fork || session.time.created <= choice.selectedAt) return;
   let model = first ? first.previous : session.model;
   if (seen >= 0) {
     if (!first?.opening || session.metadata?.origin) return;
@@ -284,85 +193,21 @@ async function created(
   return { model, deliberate: !shown || !alike(model, shown) };
 }
 
-export const source = (pick: Layer["pick"]) => {
-  const id = pick?.source;
-  return id && ("rule" in id ? id.rule : id.switch);
-};
-
-export function contains(layer: Layer | undefined, id: string): boolean {
-  return !!layer && (source(layer.pick) === id || contains(layer.prior, id));
-}
-
-function route(choice: Default, session: Routing, layer: Layer): Layer {
-  const { pick, prior } = layer;
-  if (pick?.source && "switch" in pick.source) {
-    const id = pick.source.switch;
-    const entry = records(choice).switches.find((row) => row.id === id);
-    if (entry?.retired) return { pick: { ...pick, source: undefined } };
-    const lower = route(choice, session, prior ?? {});
-    if (!entry || !effective(entry)) return lower;
-    return lower === prior ? layer : { pick, prior: lower };
-  }
-  if (pick && !pick.source && !pick.standard) return layer;
-  return initial(choice, session, layer);
-}
-
-function initial(choice: Default, session: Routing, layer: Layer): Layer {
-  const { pick } = layer;
-  const role = roleOf(session) ?? "unassigned";
-  const born = session.time.created;
-  const fresh = !session.fork && born > choice.selectedAt;
-  const target = fresh && rule(choice, role, born);
-  if (target) {
-    if (source(pick) === target.id) return layer;
-    return { pick: { ...picked(target.model, target.at), source: { rule: target.id } } };
-  }
-  const { prefer, pmSince } = session.metadata ?? {};
+function initial(choice: Default, session: Routing, pick: Local["pick"]): Local["pick"] {
+  if (pick && !pick.standard) return pick;
+  const fresh = !session.fork && session.time.created > choice.selectedAt;
+  const { origin, prefer, pmSince } = session.metadata ?? {};
   const standard =
-    role === "coordinator" && typeof pmSince === "number" && pmSince > choice.selectedAt
+    roleOf(session) === "coordinator" && typeof pmSince === "number" && pmSince > choice.selectedAt
       ? { providerID: pool, id: opus.modelID, variant: opus.variant }
-      : fresh && session.metadata?.origin && typeof prefer === "string"
+      : fresh && origin && typeof prefer === "string"
         ? Model.Ref.parse(prefer)
         : undefined;
-  if (standard) {
-    if (pick?.standard && same(pick.model, standard)) return layer;
-    return { pick: { ...picked(standard, 0), standard: true } };
-  }
-  return pick ? {} : layer;
+  if (!standard) return;
+  return pick && same(pick.model, standard) ? pick : { ...picked(standard, 0), standard: true };
 }
 
 const exact = (a?: Ref, b?: Ref) => (a && b ? a.providerID === b.providerID && same(a, b) : a === b);
-
-function reconcile(
-  choice: Default,
-  state: Local,
-  rows: Transition[],
-  birth?: Awaited<ReturnType<typeof created>>,
-): Local {
-  const { moving, pick } = state;
-  const mine = moving && rows.find((row) => exact(row.model, moving.to));
-  const latest = rows.findLast(
-    (row) => row !== mine && !(birth && !birth.deliberate && row.opening && same(row.model, birth.model)),
-  );
-  const seen = rows.at(-1)?.seq ?? state.seen;
-  if (latest) {
-    const { model } = latest;
-    const target = pick?.model ?? choice.model;
-    const account = !pick && namesAccount(choice) && claude.has(model.providerID);
-    if (pick?.source || pick?.standard || !same(account ? { ...model, providerID: target.providerID } : model, target))
-      return { seen, pick: picked(model) };
-  } else if (birth?.deliberate) {
-    const choice = picked(birth.model);
-    return { seen, pick: birth.pinned ? { ...choice, model: birth.model } : choice };
-  }
-  return moving || seen !== state.seen ? { seen, pick, prior: state.prior, restoredAt: state.restoredAt } : state;
-}
-
-function ended(choice: Default, pick: Layer["pick"]) {
-  const id = source(pick);
-  const phase = id && records(choice).switches.find((row) => row.id === id)?.phase;
-  return phase === "undoing" || phase === "undone";
-}
 
 export async function observe(ctx: Plugin.Context, choice: Default, session: Session) {
   const state = stored(choice, session.id);
@@ -370,42 +215,27 @@ export async function observe(ctx: Plugin.Context, choice: Default, session: Ses
   const unread = switched(ctx, session.id, state.seen);
   const rows = unread.filter(({ at }) => at > since);
   const birth = await created(ctx, choice, session, state, rows);
-  const next = reconcile(choice, state, rows, birth);
-  const layer = route(choice, session, next);
-  const seen = unread.at(-1)?.seq ?? next.seen;
-  if ((state !== next || layer !== next || seen !== state.seen) && current()?.revision === choice.revision) {
-    const restoredAt = layer.pick === next.pick ? next.restoredAt : ended(choice, next.pick) ? Date.now() : undefined;
-    write(own(choice, session.id), { seen, pick: layer.pick, prior: layer.prior, restoredAt });
+  const { moving } = state;
+  const mine = moving && rows.find((row) => exact(row.model, moving.to));
+  const latest = rows.findLast(
+    (row) => row !== mine && !(birth && !birth.deliberate && row.opening && same(row.model, birth.model)),
+  );
+  let pick = state.pick;
+  if (latest) {
+    const { model } = latest;
+    const target = pick?.model ?? choice.model;
+    const account = !pick && namesAccount(choice) && claude.has(model.providerID);
+    if (pick?.standard || !same(account ? { ...model, providerID: target.providerID } : model, target))
+      pick = picked(model);
+  } else if (birth?.deliberate) {
+    pick = picked(birth.model);
+    if (birth.pinned) pick = { ...pick, model: birth.model };
   }
-  return layer.pick ?? choice;
-}
-
-export function withdraw(ctx: Plugin.Context, choice: Default, id: string, switchID: string) {
-  const state = stored(choice, id);
-  if (!contains(state, switchID)) return;
-  const rows = switched(ctx, id, state.seen).filter(({ at }) => at > choice.selectedAt);
-  const next = reconcile(choice, state, rows);
-  function remove(layer: Layer): Layer {
-    const prior = layer.prior && remove(layer.prior);
-    return source(layer.pick) === switchID ? (prior ?? {}) : { pick: layer.pick, prior };
-  }
-  const top = source(next.pick) === switchID;
-  const restoredAt = top ? Date.now() : next.restoredAt;
-  let layer = remove(next);
-  if (top && next.pick?.source && "rule" in next.pick.source) {
-    const row = opened(located(ctx.app.channel), (db) =>
-      db
-        .query<Pick<Root, "born" | "metadata">, [string]>(
-          "SELECT time_created AS born, metadata FROM session_v2 WHERE id = ?",
-        )
-        .get(id),
-    );
-    if (row) {
-      const session = { id, time: { created: row.born }, metadata: row.metadata ? metadata(row.metadata) : undefined };
-      layer = initial(choice, session, layer);
-    }
-  }
-  write(own(choice, id), { seen: next.seen, ...layer, restoredAt });
+  pick = initial(choice, session, pick);
+  const seen = unread.at(-1)?.seq ?? state.seen;
+  if ((moving || pick !== state.pick || seen !== state.seen) && current()?.revision === choice.revision)
+    write(own(choice, session.id), { seen, pick });
+  return pick ?? choice;
 }
 
 export async function move(ctx: Plugin.Context, choice: Default, session: Session, model: Ref) {
@@ -469,15 +299,13 @@ type Root = Link & {
   archived: number | null;
   closed: string | null;
   model: string | null;
-  held: "busy" | "undo" | null;
 };
 
 const tree = `${ancestry}
   SELECT a.*, s.agent, s.directory, s.workspace_id AS workspaceID, s.time_archived AS archived,
     s.time_created AS born, s.metadata,
     (SELECT seq FROM session_message WHERE session_id = s.id AND type = 'model-switched' ORDER BY seq DESC LIMIT 1) AS latest,
-    json_type(s.metadata, '$.closed') AS closed, s.model,
-    CASE WHEN s.revert IS NOT NULL THEN 'undo' WHEN s.time_busy > coalesce(s.time_idle, -1) THEN 'busy' END AS held
+    json_type(s.metadata, '$.closed') AS closed, s.model
   FROM ancestors a JOIN session_v2 s ON a.id = s.id`;
 
 export async function roster(store: string, ids: readonly string[]) {
@@ -536,7 +364,10 @@ export async function candidates(
             metadata: row.metadata ? metadata(row.metadata) : undefined,
             model: row.model ? decodeModel(row.model) : undefined,
           };
-          if (!(await created(here, choice, view, state, [], home))?.deliberate && route(choice, view, state) === state)
+          if (
+            !(await created(here, choice, view, state, [], home))?.deliberate &&
+            initial(choice, view, state.pick) === state.pick
+          )
             return;
         }
         const session = await here.session.get({ sessionID: row.id });

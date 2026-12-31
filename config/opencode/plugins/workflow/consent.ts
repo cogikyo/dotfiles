@@ -60,7 +60,6 @@ import {
   type Starting,
   type reviews,
 } from "./review.ts";
-import { routePlan } from "./routing.ts";
 import { Editable, ReviewMarker, type Choice, type Proposal } from "./rpc.ts";
 import { editable, effective, keepPins, picks, selected, verifyPicks } from "./seats.ts";
 import { plain, resolve, type Ship, type Vault } from "./ship.ts";
@@ -153,10 +152,7 @@ export async function rebase(root: string, records: Store["records"], flow: Flow
     );
   const draft = { ...row, before: flow };
   const entry = pending.get(root);
-  if (entry)
-    Object.assign(entry, offer(flow, draft.source, draft.formID, entry.workflow.card.summary, draft.editable), {
-      draft,
-    });
+  if (entry) Object.assign(entry, offer(flow, draft.source, draft.formID, draft.editable), { draft });
   await records.save(draft);
 }
 
@@ -264,7 +260,6 @@ const handoff = Schema.is(
     workflow: Schema.Struct({
       id: Form.ID,
       base: Schema.Int,
-      card: Schema.optionalKey(Schema.Struct({ summary: Schema.optionalKey(Schema.String) })),
       editable: Schema.optionalKey(Editable),
     }),
   }),
@@ -300,7 +295,6 @@ function original(file: string, row: Review) {
     return {
       source,
       base: meta.workflow.base,
-      summary: meta.workflow.card?.summary,
       editable: meta.workflow.editable,
       input,
       part,
@@ -907,10 +901,7 @@ async function recorded(run: Run, row: Draft) {
   const found = await run.ships.read(row.sessionID);
   const ship = found?.form === row.formID ? found : undefined;
   const draft = ship ? recoverChoice(row, ship) : row;
-  return make(run, draft, plain(ship?.items ?? []), {
-    summary: original(run.file, draft)?.summary,
-    chosen: ship?.chosen,
-  });
+  return make(run, draft, plain(ship?.items ?? []), ship?.chosen);
 }
 
 async function recall(run: Run, row: Draft, discard = false) {
@@ -1146,15 +1137,10 @@ const startWorker = (run: Run, entry: Entry, phase: "opening" | "recovering") =>
   );
 };
 
-function make(
-  run: Run,
-  draft: Draft,
-  items: readonly Item[],
-  { summary, chosen = [] }: { summary?: string; chosen?: readonly string[] } = {},
-): Entry {
+function make(run: Run, draft: Draft, items: readonly Item[], chosen: readonly string[] = []): Entry {
   const { sessionID, messageID, callID: id, formID, input, busy, fenceID } = draft;
   return {
-    ...offer(draft.before, draft.source, formID, summary, draft.editable),
+    ...offer(draft.before, draft.source, formID, draft.editable),
     items,
     chosen,
     draft,
@@ -1243,7 +1229,7 @@ async function agree(run: Run, sessionID: Session.ID, busy: number, { yes, ship 
     ...(plan.editable && { editable: plan.editable, starts: 2 }),
     ...(before && { before }),
   };
-  const entry = make(run, draft, plain(listed), { summary: plan.summary });
+  const entry = make(run, draft, plain(listed));
   if (!matches(entry, plan.part)) throw new Error(`Not started. The original plan doesn't match. ${FRESH}`);
   keepPins(entry);
   await run.promise(check(run.ctx, entry.workflow));
@@ -1384,10 +1370,7 @@ async function recoverDraft(run: Run, saved: Draft) {
     if (ship?.selection?.edits !== undefined) row = { ...row, edits: ship.selection.edits };
     if (ship) row = recoverChoice(saved, ship);
     verifyOffer(row, ship);
-    entry = make(run, row, plain(ship?.items ?? []), {
-      summary: original(run.file, row)?.summary,
-      chosen: ship?.chosen,
-    });
+    entry = make(run, row, plain(ship?.items ?? []), ship?.chosen);
     if (row.edits !== undefined && choose(entry, restored(entry)!)?.kind !== "run")
       throw new Error("Invalid stored edits.");
     if (row !== saved) await run.records.save(row);
@@ -1498,7 +1481,6 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
               ? previous.source
               : undefined;
           const source = latest(input.propose, shown);
-          const summary = await routePlan(sessionID, source);
           const { directory, workspaceID } = session.location;
           const draft: Draft = {
             state: "pending",
@@ -1517,10 +1499,10 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
             ...(before && { before }),
             sequence: atCall(run.file, context).sequence,
           };
-          const plan = offer(before, source, draft.formID, summary);
+          const plan = offer(before, source, draft.formID);
           const seats = plan.workflow.seats.length ? editable(run.file, sessionID, plan) : [];
           const capable = seats.length ? { ...draft, editable: Schema.decodeUnknownSync(Editable)(seats) } : draft;
-          return stage(run, make(run, capable, plain(listed), { summary }), listed, previous);
+          return stage(run, make(run, capable, plain(listed)), listed, previous);
         }),
       ).pipe(Effect.uninterruptible);
       return {

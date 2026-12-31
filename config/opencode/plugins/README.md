@@ -2663,7 +2663,12 @@ Until the first Apply, nothing is saved and every session keeps its model.
 - **Child, closed, archived, automation and `REFUSALS` sessions** are never switched.
 - **A session with a staged undo** switches after the undo is cleared or committed.
 
-A session stays put while the default has no open account, and the switch is tried again at its next prompt or idle.
+While a Dashboard default is saved, file-based role defaults don't apply.
+Unless the session has an explicit pick, new or promoted PMs use Opus `xhigh`, and other launches use `prefer` before the Dashboard default.
+The native TUI records no change when you reselect the current model.
+
+A session stays put while its target model has no open account.
+The plugin checks again every five seconds and at the next prompt or idle.
 [Switching on a usage limit card](#quota-recovery) leaves the default in place.
 The session can return to it once it has room again.
 The failed model stays out of automatic selection until the reported reset, or for 10 minutes after switching if none was given.
@@ -2671,7 +2676,6 @@ It can return sooner if it completes a turn or a fresh usage reading shows room.
 To allow for reporting delays, the reading must come at least two minutes after the plugin marked the model unavailable.
 The plugin saves this deadline under `reply-defaults/limits/` so a restart can't erase it.
 A later Apply or pick of that model overrides the wait.
-While a default is saved, [map rules](#switching-models-by-role) replace the file-based role defaults.
 
 **An OpenAI default** can use Auto, Cogikyo or Trend.
 Changing only the login keeps individual picks and their revisions, even when the pick matches the default model and effort.
@@ -2753,25 +2757,6 @@ Later calls skip that folder until it loads, and a pick there fails at once inst
 It and `setModel` refuse with `stale` when `expectedRevision` isn't the current one.
 For a session the default doesn't cover, such as one running another agent, `setModel` takes an empty or missing revision and refuses any other.
 
-### Switching models by role
-
-With a Dashboard default, the Session map can switch up to 256 named roots, set rules for new sessions, or do both.
-`switchModels` saves the request before replying.
-`sessions/switches.ts` finishes it in the background and resumes unfinished work on load.
-`modelSwitches` reports confirmed progress separately from `orchestratorDefault`.
-
-Each switch saves the previous pick with the new one.
-`undoModels` and timed returns remove that switch from every pick, even under a later switch.
-A later individual pick drops the history for that session.
-The native TUI records no change when you reselect the current model.
-Four switches stay undoable, and a pending return keeps its place.
-Dashboard Apply clears switches, timers and rules with the picks, except when only the OpenAI login changes.
-
-A new root takes the newest surviving rule for its role that was in effect at creation.
-Changing or clearing its role checks again until an explicit pick wins.
-Forks skip rules.
-Without a matching rule, new or promoted PMs use Opus `xhigh`, and other launches use `prefer` before the Dashboard default.
-
 ### Quota recovery
 
 **A top-level Collab session waits on its current model** after a confirmed usage limit.
@@ -2782,8 +2767,7 @@ Only Cullyn can answer.
 - **Switch** continues this session now, even if pinned or partway through a step.
   This choice doesn't change its saved model preference.
 - **Wait**, dismissal and leaving the card open all keep the wait without starting a turn.
-- **Changing the model** in the picker, on the Dashboard or on the Session map also continues the session.
-  Undo and timed returns resume it once the previous model has room, but leave newer usage waits in place.
+- **Changing the model** in the picker or through the Dashboard also continues the session.
   A change to effort or account alone leaves it waiting.
 
 `sessions/recovery.ts` reads the reset from `agy`'s notice when available, otherwise from spent usage windows and live account caps.
@@ -3254,8 +3238,8 @@ Only the user can request an idle start. Otherwise supply a self-contained first
 Name a visible primary agent there or omit it to use that directory's default.
 The new root records the caller as its [reporting link](#roles-and-model-defaults) in `metadata.origin`.
 An explicit `provider/model#variant` must be listed and pins the session, skipping Claude's first-turn ranking.
-Use `prefer` instead of `model` for an unpinned preference that yields to [map rules](#switching-models-by-role) and the PM standard.
-Otherwise the session inherits the caller's model at creation, subject to those rules and the [saved default](#default-model).
+Use `prefer` instead of `model` for an unpinned preference that yields to the PM standard.
+Otherwise the session inherits the caller's model at creation, subject to the [saved default](#default-model) or [role defaults](#roles-and-model-defaults).
 
 An initial role follows [`session_role`](#roles-and-model-defaults) rules, sets the title if needed and loads the role file on the first request.
 `role.requested` covers assigning Owner or PM, separately from opening the session.

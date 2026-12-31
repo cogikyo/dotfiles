@@ -23,10 +23,10 @@ const Input = Schema.Struct({
     description: "Primary agent ID. Omit to use the configured default primary agent.",
   }),
   model: Schema.optional(Schema.Trim.check(Schema.isNonEmpty())).annotate({
-    description: "Pin `provider/model#variant` over the user's model rules. Omit `#variant` for the default effort.",
+    description: "Pin `provider/model#variant` over the session defaults. Omit `#variant` for the default effort.",
   }),
   prefer: Schema.optional(Schema.Trim.check(Schema.isNonEmpty())).annotate({
-    description: "Unpinned `provider/model#variant` to use unless a rule or the PM standard applies.",
+    description: "Unpinned `provider/model#variant` to use unless the PM standard applies.",
   }),
   role: Schema.optional(Birth).annotate({
     description:
@@ -46,7 +46,7 @@ const Output = Schema.Struct({
 });
 
 const description = [
-  "Create a top-level session and optionally send its first message. Omit model for the user's role rule, then PM Opus xhigh or prefer, then the Dashboard default or this session's model.",
+  "Create a top-level session and optionally send its first message. Omit model for PM Opus xhigh or prefer, then the Dashboard default. Without a Dashboard default, role defaults apply before this session's model.",
   "Load the spinoff skill first. Only Owners and PMs can open one without the user's yes, and they tell the user about each one.",
   "Unless requested is true, the new session only reads and plans, and can't open others, until the user runs its plan.",
   "The new session is independent of this one: it is not a lane and it runs unattended until the user opens it.",

@@ -23,12 +23,10 @@ import {
   observe,
   namesAccount,
   OpenAIPin,
-  records,
   resolved,
   roster,
   saved,
   settled,
-  stored,
 } from "./choices.ts";
 import { enter, leave, listening, load, loaded, type Location, place, stalled } from "./locations.ts";
 import { checkDefault } from "./model.ts";
@@ -65,6 +63,8 @@ type State = {
   queued: Map<string | symbol, Promise<void>>;
   running: Map<string, number>;
   capacity?: Map<string, Waiting>;
+  workers?: Set<() => Promise<void>>;
+  timer?: ReturnType<typeof setTimeout>;
 };
 const host = globalThis as typeof globalThis & { [key]?: State };
 const state: State = (host[key] ??= {
@@ -75,6 +75,21 @@ const state: State = (host[key] ??= {
   running: new Map(),
 });
 const capacity = (state.capacity ??= new Map());
+const workers = (state.workers ??= new Set());
+
+function schedule(delay: number) {
+  if (state.timer || !workers.size) return;
+  const timer = setTimeout(() => {
+    const worker = workers.values().next().value;
+    if (!worker) return;
+    void worker().finally(() => {
+      if (state.timer !== timer) return;
+      state.timer = undefined;
+      schedule(5_000);
+    });
+  }, delay);
+  state.timer = timer;
+}
 
 function prove(at: number) {
   if (at <= state.proved) return;
@@ -91,10 +106,10 @@ function missed(store: string) {
   return opened(store, (db) => !!db.query(unheard).get(running, state.proved, Date.now() - grace));
 }
 
-const roots = `SELECT id, model, time_created AS born FROM session_v2
+const roots = `SELECT id, model FROM session_v2
   WHERE parent_id IS NULL AND time_archived IS NULL AND json_type(metadata, '$.closed') IS NULL ORDER BY time_updated`;
 
-type Root = { id: string; model: string | null; born: number };
+type Root = { id: string; model: string | null };
 
 type Models = Parameters<typeof candidate>[0];
 
@@ -107,7 +122,7 @@ type Waiting = {
   returning?: string;
 };
 
-export function room(models: Models, returning?: string) {
+function room(models: Models, returning?: string) {
   const unavailable = returning ? [...claude].filter((id) => id !== returning && !ready(id)) : [];
   const listed = unavailable.length ? models.filter(({ providerID }) => !unavailable.includes(providerID)) : models;
   const probes = new Map<string, ReturnType<typeof candidate>>();
@@ -185,7 +200,7 @@ async function align(ctx: Plugin.Context, sessionID: string, ending = false) {
     const session = await ctx.session.get({ sessionID });
     if (!managed(ctx, session)) return;
     const target = await observe(ctx, choice, session);
-    if (blocked(ctx, session, Math.max(target.selectedAt, stored(choice, sessionID).restoredAt ?? 0))) return;
+    if (blocked(ctx, session, target.selectedAt)) return;
     if (session.revert || (!ending && busy(session)) || current()?.revision !== choice.revision) return;
     return { ...session, target };
   };
@@ -253,13 +268,9 @@ export function alignment(ctx: Plugin.Context, store: string, fail: (error: unkn
     once(key, async () => {
       const choice = current();
       if (!choice) return;
-      const history = records(choice);
-      const first = history.switches.findLast((entry) => entry.forNew.length)?.at ?? Infinity;
-      const behind = opened(store, (db) => db.query<Root, []>(roots).all()).filter(({ id, model, born }) => {
-        if (born > first || !model) return true;
-        const { moving, pick } = stored(choice, id);
-        return moving || !settled(decodeModel(model), pick?.model ?? choice.model);
-      });
+      const behind = opened(store, (db) => db.query<Root, []>(roots).all()).filter(
+        ({ id, model }) => !model || !settled(decodeModel(model), resolved(choice, id).model),
+      );
       const ids = behind.map(({ id }) => id);
       const due = await roster(store, ids);
       const away = new Map(due.filter((root) => !loaded(root) && !stalled(root)).map((root) => [place(root), root]));
@@ -275,7 +286,34 @@ export function alignment(ctx: Plugin.Context, store: string, fail: (error: unkn
     await sweep();
   };
 
+  const retry = async () => {
+    if (!capacity.size) return;
+    const choice = current();
+    if (!choice) return;
+    for (const [id, wait] of capacity) if (folder(choice) !== wait.group) capacity.delete(id);
+    const sites = Map.groupBy(capacity, ([, wait]) => loaded(wait.location) ?? ctx);
+    const probe = async (here: Plugin.Context, waits: [string, Waiting][]) => {
+      const { data } = await here.model.list({ types: ["chat"] });
+      const checks = new Map<string | undefined, ReturnType<typeof room>>();
+      await Promise.all(
+        waits.map(async ([id, wait]) => {
+          const check = checks.getOrInsertComputed(wait.returning, () => room(data, wait.returning));
+          const open = wait.pick ? await check(wait.pick) : await placed(check, choice, wait.on);
+          if (closed || !open || capacity.get(id) !== wait) return;
+          capacity.delete(id);
+          void queue(id);
+        }),
+      );
+    };
+    await Promise.all([...sites].map(([here, waits]) => probe(here, waits).catch(fail)));
+  };
+  const worker = () => retry().catch(fail);
+
   return {
+    start() {
+      workers.add(worker);
+      schedule(0);
+    },
     ready: () => load(ctx, ctx.location),
     managed: (ids: readonly string[]) => candidates(ctx, store, ids, fail),
     account: (choice: Default) =>
@@ -293,25 +331,6 @@ export function alignment(ctx: Plugin.Context, store: string, fail: (error: unkn
         .catch(fail);
     },
     idle: (sessionID: string) => serial(sessionID, () => align(ctx, sessionID, true)).catch(fail),
-    queue,
-    async retry(choice: Default) {
-      for (const [id, wait] of capacity) if (folder(choice) !== wait.group) capacity.delete(id);
-      const sites = Map.groupBy(capacity, ([, wait]) => loaded(wait.location) ?? ctx);
-      const retry = async (here: Plugin.Context, waits: [string, Waiting][]) => {
-        const { data } = await here.model.list({ types: ["chat"] });
-        const checks = new Map<string | undefined, ReturnType<typeof room>>();
-        await Promise.all(
-          waits.map(async ([id, wait]) => {
-            const check = checks.getOrInsertComputed(wait.returning, () => room(data, wait.returning));
-            const open = wait.pick ? await check(wait.pick) : await placed(check, choice, wait.on);
-            if (!open || capacity.get(id) !== wait) return;
-            capacity.delete(id);
-            void queue(id);
-          }),
-        );
-      };
-      await Promise.all([...sites].map(([here, waits]) => retry(here, waits).catch(fail)));
-    },
     role: (sessionID: string) =>
       identify(ctx, sessionID)
         .then(() => align(ctx, sessionID))
@@ -334,6 +353,11 @@ export function alignment(ctx: Plugin.Context, store: string, fail: (error: unkn
     },
     close() {
       closed = true;
+      workers.delete(worker);
+      if (!workers.size) {
+        clearTimeout(state.timer);
+        state.timer = undefined;
+      }
       leave(ctx);
       if (!listening()) state.running.clear();
     },

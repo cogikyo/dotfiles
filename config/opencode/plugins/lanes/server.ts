@@ -11,7 +11,6 @@ import { held, located, opened } from "../mail/store.ts";
 import { barred } from "../sessions/hold.ts";
 import { claude } from "../sessions/roles.ts";
 import { dispatch } from "../sessions/snooze/ledger.ts";
-import { checkRouting } from "../usage/guidance.ts";
 import type { Child } from "../workflow/progress.ts";
 import { parse } from "../workflow/parse.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -876,10 +875,6 @@ export default Plugin.define({
               catch: (error) => new Tool.Error({ message: explain(error) }),
             });
           const generation = starts ? yield* admitProject() : undefined;
-          if (!existing && !card) {
-            const { reconsider } = yield* Effect.promise(() => checkRouting(context.sessionID, { agent: input.agent }));
-            if (reconsider) return yield* new Tool.Error({ message: reconsider });
-          }
           const {
             model,
             note: picked,

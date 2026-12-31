@@ -1,6 +1,5 @@
 import type { LanguageModelV3Message, LanguageModelV3Prompt, LanguageModelV3ToolResultOutput } from "@ai-sdk/provider";
 import type { Message } from "@opencode/plugin/message";
-import { quoted } from "./prompt.ts";
 import type { Block } from "./session.ts";
 
 export type Meta = { session: string; owner: string; users: number; digest: string };
@@ -22,26 +21,6 @@ const excerpt = 2000;
 const intro =
   "The earlier part of this conversation is replayed below because its agent session could not be resumed; its images are attached in order after this text.";
 const pictures = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
-
-const key = Symbol.for("opencode.agy.routing");
-const host: typeof globalThis & { [key]?: string } = globalThis;
-const marker = (host[key] ??= crypto.randomUUID());
-
-export function routingMessage(notice: string): Message {
-  return {
-    role: "user",
-    content: [
-      { type: "text", text: notice },
-      { type: "text", text: marker },
-    ],
-  };
-}
-
-function routing(message: LanguageModelV3Message) {
-  if (message.role !== "user" || message.content.length !== 2) return false;
-  const tag = message.content[1];
-  return tag.type === "text" && tag.text === marker;
-}
 
 export function plan(prompt: LanguageModelV3Prompt, owner: string | undefined): Plan {
   const turns = prompt.filter((message) => message.role !== "system");
@@ -88,7 +67,6 @@ function digest(users: string[]) {
 
 function text(message: LanguageModelV3Message) {
   if (message.role === "system") return message.content;
-  if (routing(message) && message.content[0].type === "text") return message.content[0].text;
   return message.content
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
     .join("\n\n")
@@ -96,24 +74,17 @@ function text(message: LanguageModelV3Message) {
 }
 
 function blocks(turns: LanguageModelV3Message[]): Block[] {
-  const update = turns.findLast(routing);
-  let body = render(turns, update ? Infinity : budget);
-  if (update && bytes(quoted(body)) > budget) {
-    const head = `${text(update)}\n\n`;
-    const rest = turns.filter((message) => !routing(message));
-    body = head + render(rest, budget - bytes(quoted(head)));
-  }
-  return [{ type: "text", text: body }, ...turns.flatMap(images)];
+  return [{ type: "text", text: render(turns) }, ...turns.flatMap(images)];
 }
 
-function render(turns: LanguageModelV3Message[], limit: number) {
+function render(turns: LanguageModelV3Message[]) {
   const at = turns.findLastIndex((message) => message.role !== "user") + 1;
-  if (at) return replay(turns.slice(0, at), turns.slice(at).map(text).join("\n\n"), limit);
+  if (at) return replay(turns.slice(0, at), turns.slice(at).map(text).join("\n\n"));
   const parts = turns.map(text);
   const joined = parts.join("\n\n");
-  if (bytes(joined) <= limit || parts.length < 2) return joined;
+  if (bytes(joined) <= budget || parts.length < 2) return joined;
   const last = parts[parts.length - 1];
-  const kept = fit(parts.slice(0, -1), limit - bytes(last) - 2);
+  const kept = fit(parts.slice(0, -1), budget - bytes(last) - 2);
   return [...kept, last].join("\n\n");
 }
 
@@ -126,7 +97,7 @@ function images(message: LanguageModelV3Message): Block[] {
   });
 }
 
-function replay(turns: LanguageModelV3Message[], latest: string, limit: number) {
+function replay(turns: LanguageModelV3Message[], latest: string) {
   const lines = turns.flatMap((message) => {
     if (message.role === "user") return [["[user]", text(message), ...images(message).map(() => "[image]")].join("\n")];
     if (message.role === "system") return [];
@@ -138,8 +109,8 @@ function replay(turns: LanguageModelV3Message[], latest: string, limit: number) 
     });
   });
   const full = [intro, ...lines, "[latest message]", latest].join("\n\n");
-  if (bytes(full) <= limit || lines.length === 0) return full;
-  const kept = fit(lines, limit - bytes([intro, "[latest message]", latest].join("\n\n")) - 2);
+  if (bytes(full) <= budget || lines.length === 0) return full;
+  const kept = fit(lines, budget - bytes([intro, "[latest message]", latest].join("\n\n")) - 2);
   return [intro, ...kept, "[latest message]", latest].join("\n\n");
 }
 

@@ -3,13 +3,11 @@ import type { ModelInfo } from "@opencode/client/promise";
 import type { RpcHandlers } from "@opencode/plugin/promise/rpc";
 import { located } from "../mail/store.ts";
 import { report } from "../openai/pool.ts";
-import { models as labPicks } from "../sessions/model.ts";
 import { notices } from "../sessions/notices.ts";
 import { readStats } from "../sessions/stats.ts";
 import { anthropicCullynUsage, anthropicPersonalUsage, anthropicUsage } from "./anthropic.ts";
 import { cursorUsage } from "./cursor.ts";
 import { readFree, seedFree, watchFree } from "./free.ts";
-import { routingNotices } from "./guidance.ts";
 import { opencodeGoUsage } from "./opencode-go.ts";
 import { openaiUsage } from "./openai.ts";
 import { agyUsage } from "./agy.ts";
@@ -20,7 +18,6 @@ import { usageProvider } from "./providers.ts";
 import { Effect, Fiber, Schema } from "effect";
 import { Activity, Definition, FreeRoute, MAX_FREE_ROUTES, Snapshot } from "./rpc.ts";
 import { freeRows, ROUTES } from "./routes.ts";
-import { type ListPicks, setRouting } from "./routing.ts";
 import { readUsageStatus, renderUsageStatus } from "./status.ts";
 import type { Credentials, ProviderAdapter } from "./types.ts";
 import { xaiUsage } from "./xai.ts";
@@ -80,7 +77,6 @@ export function createUsageService(
   now = () => Date.now(),
   activity = (): Activity | undefined => undefined,
   models = async (): Promise<readonly ModelInfo[]> => [],
-  picks: ListPicks = async () => [],
 ) {
   let latest: Snapshot | undefined;
   let running: Promise<Snapshot> | undefined;
@@ -132,10 +128,6 @@ export function createUsageService(
       return republish();
     },
     status: async () => readUsageStatus(now()),
-    setRouting: async (input, context) => {
-      const result = await setRouting(input, picks, now);
-      return typeof result === "string" ? context.error(result, `usage: ${result}`, {}) : result;
-    },
     free: async () => {
       const at = now();
       const tallied = activity();
@@ -223,7 +215,6 @@ export default Plugin.define({
       undefined,
       () => tally.value,
       async () => (await ctx.model.list({ types: ["chat"] })).data,
-      () => labPicks(ctx),
     );
     const rpc = await ctx.rpc.register(Definition, service.handlers);
     emit = (snapshot) => rpc.events.emit("updated", snapshot);
@@ -231,20 +222,17 @@ export default Plugin.define({
     const noticeError = (error: unknown) =>
       log(Effect.logError("usage: overclock notice failed", { error: String(error) }));
     const posted = notices(ctx.storage, noticeError, overclockNotice);
-    const routingError = () => log(Effect.logError("usage: routing notice failed"));
-    const routing = routingNotices(ctx.storage, routingError);
     await ctx.session.hook("context", async (event) => {
       const text = await service.contextLine();
       const shown = await posted.place(event, text);
       if (shown && event.model.providerID === "agy") event.system.push({ type: "text", text: text ?? off });
-      await routing.place(event);
     });
 
     await ctx.tool.transform((editor) =>
       editor.add({
         name: "usage_status",
         description:
-          "Read the local usage-sidebar cache and report the current Dashboard routing note, per-provider remaining headroom, freshness, reset timing, burn-rate projection to reset, overclock state, and the observed DeepSeek Free and SubQ cooldowns before launch. Stale or unknown values are never presented as current capacity.",
+          "Read the local usage-sidebar cache and report per-provider remaining headroom, freshness, reset timing, burn-rate projection to reset, overclock state, and the observed DeepSeek Free and SubQ cooldowns before launch. Stale or unknown values are never presented as current capacity.",
         input: { type: "object", properties: {}, additionalProperties: false },
         execute: async () => ({ content: await renderUsageStatus() }),
       }),
@@ -253,10 +241,9 @@ export default Plugin.define({
     const store = located(ctx.app.channel);
     const controller = new AbortController();
     void posted.sweep(store).catch(noticeError);
-    void routing.sweep(store).catch(routingError);
     const deleted = async () => {
       for await (const event of ctx.event.subscribe({ types: ["session.deleted"], signal: controller.signal }))
-        await Promise.all([posted.forget(event.data.sessionID), routing.forget(event.data.sessionID)]);
+        await posted.forget(event.data.sessionID);
     };
     void deleted().catch((error: unknown) => {
       if (!controller.signal.aborted) noticeError(error);
