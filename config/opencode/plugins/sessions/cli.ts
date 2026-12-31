@@ -7,7 +7,8 @@ import { readable, stream } from "./query.ts";
 const usage = `Usage: opencode-db [--scan] [--timeout 2m] "<SELECT or WITH>" [value…]
 Use - for SQL on stdin. Values bind to ? in order. Output: one JSON object per row.
 Tables: ${readable} (kv: plugin storage only).
---scan allows full message and part scans. Timeout: 2m by default, 10m max (ms, s, m).
+Only top-level sessions and terminals outside subagents can use --scan for full message and part scans.
+Timeout: 2m by default, 10m max (ms, s, m).
 For message dates, bound both ends of session_message.time_created (Unix ms).
 Extracting the date from JSON skips the index. Join parts by message_id.
 Example: opencode-db "SELECT count(*) FROM session_message WHERE time_created BETWEEN (unixepoch('now') - 3600) * 1000 AND unixepoch('now') * 1000"`;

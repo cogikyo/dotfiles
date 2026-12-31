@@ -2451,7 +2451,9 @@ Plain titles need two words and 10 characters, excluding defaults; matching is c
 `opencode-db` streams unclipped JSON rows with original timestamps and the same visibility rules.
 On Linux `dctl setup home` links it into `~/.local/bin`.
 Run `opencode-db [--scan] [--timeout 2m] "<SELECT or WITH>" [value…]` or use `-` for stdin.
-Each `?` takes one text argument. Bound message and part reads by `session_id` or parts by `message_id`; only the CLI accepts `--scan`.
+Each `?` takes one text argument.
+Filter messages and parts by `session_id` or parts by `message_id`.
+Only top-level sessions and terminals outside subagents can use `--scan` for full message and part scans.
 Both SQL readers allow one bound query over the restricted schema, only `json_each` and `json_tree` as table-valued functions, and only plugin storage in `kv`.
 The CLI runs at lowest CPU priority with a two-minute default, up to ten minutes (`ms`, `s`, `m`).
 Check the exit status: a timeout or query error can leave partial output. Closing the pipe early stops quietly.

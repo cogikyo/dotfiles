@@ -24,8 +24,6 @@ const bounds = new Set(["IdxGE", "IdxGT", "IdxLE", "IdxLT"]);
 const fixedErrors = new Set(["malformed JSON", "integer overflow", "string or blob too big", "database is locked"]);
 const harness = ["synthetic", "system", "skill", "compaction"];
 const marker = "[hidden by refusals]";
-const hint = (table: string) =>
-  `${table} is huge, so filter it by the indexed session_id, such as ${huge[table]}.session_id = ? or ${huge[table]}.session_id IN (SELECT id FROM session_v2 WHERE …), or use opencode-db --scan`;
 
 /** SQL for one message's content as a JSON array: split `session_part` rows, then inline items, as withParts() in packages/core/src/session/history.ts orders them. */
 export const content = (message: string) => `(
@@ -217,7 +215,10 @@ function* select(db: Database, source: string, params: SQLQueryBindings[], scan:
     throw new Error(`sql expects ${plan.paramsCount} values, got ${params.length}`);
   const ops = plan.all(...params);
   const cursors = inspect(db, ops);
-  if (!scan) guardScans(ops, cursors);
+  const caller = scan && process.env.OPENCODE_SESSION_ID;
+  const child =
+    caller && db.query(`SELECT 1 FROM ${store}.session_v2 WHERE id = ?1 AND parent_id IS NOT NULL`).get(caller);
+  if (!scan || child) guardScans(ops, cursors, !!child);
   const statement = db.query<Row, SQLQueryBindings[]>(sql);
   try {
     yield* statement.iterate(...params);
@@ -270,7 +271,11 @@ function jsonTables(db: Database) {
   );
 }
 
-function guardScans(ops: Op[], cursors: Map<number, Cursor>) {
+function guardScans(ops: Op[], cursors: Map<number, Cursor>, child: boolean) {
+  const hint = (table: string) =>
+    child
+      ? "subagents must filter by session_id or, for parts, message_id. Tell your parent if you need the full history"
+      : `${table} is huge, so filter it by the indexed session_id, such as ${huge[table]}.session_id = ? or ${huge[table]}.session_id IN (SELECT id FROM session_v2 WHERE …)`;
   const ephemeral = new Set(ops.filter((op) => op.opcode === "OpenEphemeral").map((op) => op.p1));
   const seen = new Map<number, Set<string>>();
   for (const [index, op] of ops.entries()) {
