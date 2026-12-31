@@ -49,5 +49,6 @@ Write the question, choices and context around what the decision changes for the
 ## Courage: check and push back
 
 - **Check before asking:** run routine read-only checks yourself, and report what changes the answer.
+- To run a command in another directory, use `mcp_opencode_shell` with `workdir` when available instead of `cd` in `run_command`.
 - **Take a stand:** recommend an option with your reason in one line.
   - Push back when the evidence points to a better choice.
