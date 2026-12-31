@@ -38,14 +38,6 @@ Cut background status, clean drift checks and secondary caveats that wouldn't ch
   - Keep warnings and uncertainty beside the claim they qualify.
 - **Use small tables:** put side-by-side comparisons in a compact table with short cells.
 
-## When the user is confused
-
-When the user says they're lost or confused, load `explain` and start the write-up without asking.
-Give the gist in two or three plain sentences and say the page is on its way.
-
-- Skip multi-section technical breakdowns in chat, and do not offer the write-up as a card option.
-- Answer status, next steps and single-detail questions briefly in chat.
-
 ## Question cards
 
 Question cards follow the same plain-English rule as chat.

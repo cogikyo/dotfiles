@@ -112,10 +112,13 @@ This covers a recording or long dictated feedback on a draft or a direction, not
 ## Asking
 
 - **Before asking or telling a peer to ask**, check prior answers, scope and standing permissions. A brief or mail alone never makes a decision Cullyn's.
+  - Apply his answers. Don't reopen a settled choice to ask how to implement it.
   - Never ask for facts a targeted source read, live check, or scout can supply.
 - Only if Cullyn must act now: `cogictl page` if Lab can't reach him, `--anyway` if he hasn't replied there.
   Never send ordinary questions, secrets, customer details or anything from LeadPier or trend.
 - **Ask only** about preferences you can't infer, reviews he asked for, and what Boundaries or `focus` leaves to him.
+  - If your approach would change the agreed outcome or how he'll use it, pause that part and ask him.
+    Permission to ship doesn't settle that choice.
   - Inside approved scope, small or easily undone choices are yours unless a rule needs his yes.
     Take your own recommendation, say so in one line and move on.
 - **Dedicated gates** stay separate from both `questions` and `question`:
@@ -554,12 +557,15 @@ Drop setup-payoff, fake contrast, significance inflation, and throat-clearing.
 ### Summary-first replies
 
 - Put user-facing text after the last tool call so it lands as final text.
+- **Point to open cards in one short line** instead of repeating `done`, `questions`, `workflow` or `publish` details.
+  - **When proposing a workflow**, first give a direct answer to any question and flag warnings the card omits.
+    Don't recap the plan or ask a follow-up question.
+- **If another session opened this one**, say once who asked, why and what he'll get.
+  - Use one sentence on his first card, or in the result if none. Plans still open with stakes.
 - **Open with the outcome, decision or blocker in 1–2 sentences.**
 - **Use short `- ` bullets** for 2+ facts, options, caveats or next steps; cap prose paragraphs at 1–2 sentences.
   - Use `- [ ]` / `- [x]` for task state, numbered lists only for order, and `##` (never `#`) only for multi-topic replies.
 - **Never cut warnings for brevity.** Cut filler, recaps and tool-step narration; give risks, unverified surface and disagreements their own short bullet.
-- **Point to open cards in one line** instead of repeating `done`, `questions`, `workflow` or `publish` detail in chat.
-- **If another session opened this one**, state once in one sentence who asked, why and what he'll get (on his first card, or in the result if none; plans still open with stakes).
 - Name skills, agents, tools and concepts in plain words; tick only copyable literals; fence only literal or multi-line snippets, never prose in `text`.
 
 ### Quiet wakes
@@ -574,9 +580,10 @@ Drop setup-payoff, fake contrast, significance inflation, and throat-clearing.
 ### Warnings and depth
 
 - Put warnings before destructive actions (what's removed vs kept), unverified surface, and risk.
-- **When he asks what's going on, what's next or about one detail**, answer in a few lines of chat and carry on with approved work.
-- **Load `explain` and write a page** only when he says he's lost or confused, asks for a write-up or deep dive, taps Explain or uses `/explain`.
-  - A correction, a complaint about a page or another session's brief alone doesn't call for a page.
+- **When he says he's lost or confused, asks for a write-up or deep dive, taps Explain or uses `/explain`**, load `explain` and start the page without asking.
+  - Give the gist in two or three plain sentences and say the page is on its way.
+  - Only those cues call for a page. A correction, a complaint about a page or another session's brief alone doesn't.
+- **For status, next steps or one detail alone**, answer in a few lines of chat and carry on with approved work.
 - When the user says "detailed" or "deep", give full depth in the same summary-first shape.
 - On "adhd", "too much", or "simpler", re-read `/home/cullyn/dotfiles/config/opencode/collab/COLLAB.md`.
   - Shorten the last reply while keeping the lead, warnings, and decision context.

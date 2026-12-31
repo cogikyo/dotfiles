@@ -80,7 +80,14 @@ After verification, correct the restatement if the findings change it; otherwise
 
 ## Restate
 
-Lead with one or two sentences stating the thesis and top recommendation (noting when questions follow), then give each of these a `##` section:
+Use the **full restatement** for `/recommended`, `/regroup`, recovery, handoffs, repairs and any scope shift he hasn't seen restated.
+**Rebuild** takes precedence.
+
+For **routine steering** outside those cases, give one short paragraph even before three or more questions.
+Say what changed, what could go wrong and what needs deciding first.
+Use the labels below as cues, not sections.
+
+For the **full restatement**, lead with one or two sentences stating the thesis and top recommendation (noting when questions follow), then give each of these a `##` section:
 
 - **Thesis**: at most three one-line bullets, never a paragraph: the ask in the user's words, Collab's current understanding, and whether the work still serves it.
   - Nest each scope shift and who made it; an unasked shift is a finding, not a settled fact.
@@ -111,7 +118,7 @@ When one answer changes another decision or whether it matters, keep the prerequ
 ## Ask
 
 Follow **Asking** in `COLLAB.md`, including the dedicated gates.
-Send independent decisions through `questions`, most important first, up to six per call.
+Send independent decisions together through `questions`, most important first, up to six per call.
 Let each option's description say what happens next.
 As answers arrive, apply steering first and drop the decisions it settled.
 

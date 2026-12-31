@@ -1524,7 +1524,7 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
         }),
       ).pipe(Effect.uninterruptible);
       return {
-        content: `Queued Workflow review with ${input.recommend ? "Lock in (Focus)" : ready ? "the normal start" : "Double-check"} recommended. End the turn now. Nothing runs until the user starts it. A clear yes in chat starts it normally with \`yes\`. Do not ask a separate question or repeat the plan.${starts(listed)}`,
+        content: `Queued Workflow review with ${input.recommend ? "Lock in (Focus)" : ready ? "the normal start" : "Double-check"} recommended. End the turn now. Answer any question from the user directly. Flag warnings the card omits, then point to it in one short line. Don't repeat the plan or ask another question. Nothing runs until the user starts it. A clear yes in chat starts it normally with \`yes\`.${starts(listed)}`,
         metadata: { handoff: "workflow", workflow: structuredClone(entry.workflow) },
       };
     }).pipe(explained);
