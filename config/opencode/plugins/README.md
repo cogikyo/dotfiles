@@ -2029,7 +2029,8 @@ For every agent, it denies shell assignments of `GOCACHE` or `GOMODCACHE`, or of
 For every agent and tool, it rejects inputs naming nonexistent default XDG user dirs relocated by `user-dirs.dirs`, except fields used to find or fix stale references and `subagent` prompts, and lists the configured dirs in the denial.
 Use `x` for X search, `tools.opencode.sessions` inside `execute` for history, `session_create` for new sessions, and `session_role` for session roles.
 Prefer `workdir`; V2 resolves each remaining `cd` argument against it, so chained relative changes can cause false external-directory prompts.
-The `context`, `compaction`, and `generate` hooks describe parallel calls and the single zsh shell environment, including temporary files under `/tmp/opencode/` and deletion through `trash -- <path>`.
+The `context`, `compaction`, and `generate` hooks describe parallel calls and the single zsh shell environment, including temporary files under `/tmp/opencode/`.
+They tell agents to use `rm` only for their own unused, reproducible scratch there once its removal is authorized, and `trash -- <path>` for other permitted deletions.
 
 ### Restricted reads and web access
 

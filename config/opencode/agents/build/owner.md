@@ -62,7 +62,11 @@ Collab sees the text of a turn you end to wait, so say in one line what you're w
 - Leave unrelated failures alone.
 - Let formatters own formatting, then re-read files tooling changed.
 - Put scratch files and browser profiles under `/tmp/opencode/<task>/`.
-- Delete with `trash -- <path>`, since `rm` takes only paths under `/tmp/opencode/`.
+- Use `rm` instead of trash only for your own scratch under `/tmp/opencode/`. It deletes for good.
+  - First verify that it's unused and reproducible.
+  - Its removal must already be authorized, including any required Cleanup approval.
+  - Leave active, shared, unique or uncertain scratch alone.
+  - For other permitted deletions, use `trash -- <path>`.
 - For rendered checks, launch a **`verify/browser`** helper before scripting your own browser.
   - Close any browser you script in `finally` or a trap before the step ends.
 - **Preserve** unrelated and concurrent changes.

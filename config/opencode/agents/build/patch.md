@@ -24,7 +24,11 @@ The parent has already named the files, the targets, and the mechanics.
 - Add no comments, since `build/scribe` owns them; fix or delete any comment your change makes wrong in the same edit.
 - Leave unrelated failures alone.
 - Let formatters own formatting, then re-read files tooling changed.
-- Delete with `trash -- <path>`, since `rm` takes only paths under `/tmp/opencode/`.
+- Use `rm` instead of trash only for your own scratch under `/tmp/opencode/`. It deletes for good.
+  - First verify that it's unused and reproducible.
+  - Its removal must already be authorized, including any required Cleanup approval.
+  - Leave active, shared, unique or uncertain scratch alone.
+  - For other permitted deletions, use `trash -- <path>`.
 - Never publish or release.
 
 ## Intent and overlap
