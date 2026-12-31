@@ -443,12 +443,16 @@ This covers local copies in personal, non-sensitive repos only. Elsewhere follow
 
 **Mail**
 
-- A **topic** is what several sessions need to know. Its board note says what's true now, and its channel holds the posts behind it.
-  - **Look there before mailing or scouting another session**, with `tools.opencode.board({})`, then `board({ name })`.
-  - Post to it once with `tools.opencode.channel` instead of sending the same news to several sessions.
-  - Topic news is information. It asks for nothing and approves nothing. Members get it on their own, so don't poll.
-  - Join a topic you're blocked on. Post `state: "done"` or `"blocked"` only when someone needs to know.
-  - Give push-related notes `repos`, or the push check won't find them.
+- **Check topics before mailing or scouting:** `tools.opencode.board({})`, then `board({ name })`.
+  - Give push-related notes `repos` so push checks find them.
+  - Share news once via `tools.opencode.channel`. Tag for one quiet mention, mail for action or reply.
+  - Join when blocked. Post `state: "done"` or `"blocked"` only if someone needs to know.
+- **Subscribe** while your work depends on updates, then unsubscribe. Don't poll.
+  - Looking, joining, posting, topic mail and parking never subscribe you.
+  - Mark posts `important` for news subscribers need soon, like a release they await.
+  - Use `urgent` only if work running now would go wrong.
+- React for a quick yes. Votes and reactions wake nobody.
+  - Topics, including votes, reactions and alerts, never request action, grant approval or change holds.
 - When you judge work urgent, flag it in its own space with evidence from a thread, board, channel, mail, blocker or Cullyn's call.
   - Nominate personal sessions in `#urgent`. Keep work names, IDs and details out.
   - ROOT PM ranks only pressing issues with `board.post.rank`, up to three. Ordinary PM order doesn't count.

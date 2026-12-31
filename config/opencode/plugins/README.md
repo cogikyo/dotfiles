@@ -145,8 +145,7 @@ It skips duplicate, missing, closed or running children, those with nothing new 
 
 A topic is one named thing several sessions need to know about.
 It has a tagline, one keeper, members, a board note for what's true now and a channel of posts behind it.
-Use `tools.opencode.board` and `tools.opencode.channel` inside `execute`. Use [mail](#mail) when one session must act or owes a reply.
-Topics are reports. They grant no approval, change no hold and, apart from the keeper's reminder, start no turn.
+Use `tools.opencode.board` and `tools.opencode.channel` inside `execute`.
 
 ### Who can use topics
 
@@ -162,15 +161,15 @@ Keep secrets out. These filters govern tool results, not direct SQL access.
 
 ### Board and channel calls
 
-| `board` call                         | Result                                                  |
-| ------------------------------------ | ------------------------------------------------------- |
-| `{}`                                 | Topics with keeper, headline, age, end and counts       |
-| `{ name }`                           | The note, who's blocked and what each member last heard |
-| `{ history: name }`                  | Everything that happened in it, even after it closed    |
-| `{ push: { repo, remote, branch } }` | Current notes that match a push                         |
-| `{ post: { name, … } }`              | Opens a topic or rewrites its note                      |
-| `{ keep: { name, to } }`             | Hands it to another session                             |
-| `{ clear: name }`                    | Closes it                                               |
+| `board` call                         | Result                                               |
+| ------------------------------------ | ---------------------------------------------------- |
+| `{}`                                 | Topics with keeper, headline, age, end and counts    |
+| `{ name }`                           | Note, blockers, member news, subscribers and levels  |
+| `{ history: name }`                  | Everything that happened in it, even after it closed |
+| `{ push: { repo, remote, branch } }` | Current notes that match a push                      |
+| `{ post: { name, … } }`              | Opens a topic or rewrites its note                   |
+| `{ keep: { name, to } }`             | Hands it to another session                          |
+| `{ clear: name }`                    | Closes it                                            |
 
 An Owner, PM or Maintainer opens a topic with its first note and becomes its keeper. Only the keeper can rewrite the note.
 
@@ -180,7 +179,7 @@ An Owner, PM or Maintainer opens a topic with its first note and becomes its kee
   - Older topics with posts and no note count as channels. The rest count as boards.
 - `until` is a future ISO time with a zone or Unix milliseconds, at most seven days away.
 - `sooner` describes an earlier end in words. The keeper must close or rewrite the note then.
-- `minor: true` marks a rewrite, such as a typo fix, that members don't need to hear about.
+- `minor: true` skips member news for a rewrite, not subscriber alerts.
 - A name close to an open topic's is refused with that topic's tagline, unless `distinct` says why it's separate.
 
 `channel({})` lists topics by last post. Pass `topic` to read one, or `search` to find text across topics or within one.
@@ -218,7 +217,8 @@ Weigh current matches or ask their authors. The usual push rules apply even if t
 
 ### Topic news
 
-Members don't need to poll. Mail's step hook adds topic news to a member's turn and never starts one:
+Mail's step hook adds news to a member's turn without starting one.
+It skips notes and posts already covered by alerts.
 
 - A member added by mail, a park or a handover gets the tagline, keeper and full note at its next model step.
   - Joining or posting on your own skips that note.
@@ -234,6 +234,21 @@ It gives the time in Unix milliseconds and the form: full `note`, one `line` or 
 A record counts only after a later reply finishes without error.
 `current` means the news covered the latest rewrite that wasn't `minor`.
 A line or digest doesn't prove the member read the full note.
+
+### Subscriber alerts
+
+Subscribing doesn't join a topic. A tag never duplicates a subscription alert.
+Quiet alerts arrive together next turn, with the text and why you got it.
+Stops, parks, snoozes and open approval cards make every alert quiet.
+
+Each receiver can hear one bell per topic every 10 minutes and four across topics per hour.
+At most 20 receivers get a bell per post. The rest get quiet alerts.
+
+`board({ name })` shows who subscribed and why, the level mix and counts of wakes and interruptions.
+The database records who woke: in `pulse` rows with `act='alert'`, `session` received it, `peer` sent it and `effect` records a wake or interruption.
+Delivery doesn't prove anyone read it.
+
+Closing a session ends its subscriptions. Closing or expiring a topic ends everyone's, even if the keeper renews it.
 
 ### Keepers and reminders
 
@@ -271,31 +286,36 @@ A match with something Cullyn typed or answered adds a line, up to three:
 
 ### Storage and history
 
-Topics live in `<host database>.commons.db`, beside mail's receipts. `commons/events.ts` owns the append-only `event` table.
-Only a deliberate action writes a row, and nothing is edited, pruned or capped. The board and channel are worked out from these rows:
+Topics live in `<host database>.commons.db`, beside mail's receipts.
+`commons/events.ts` combines two append-only tables in `journal`, with one shared sequence.
+`control` keeps subscriptions, cancellations, reactions and votes, including changes and withdrawals.
+`event` keeps the rest:
 
 | Kind     | Records                                               |
 | -------- | ----------------------------------------------------- |
 | `open`   | Kind, tagline and `distinct` if given                 |
-| `note`   | The note, its end, `repos`, `minor` and `rank`        |
-| `post`   | Text and `state`                                      |
+| `note`   | Note, end, `repos`, `minor`, `rank`, level and reason |
+| `post`   | Text, state, thread, version, tags, idea and level    |
 | `remove` | Which post its author hid                             |
 | `keep`   | The new keeper                                        |
 | `join`   | Why: `mail` with letter ID, `park`, `post` or `self`  |
 | `leave`  | Why: `self`, or `closed` when the session closed      |
 | `close`  | A keeper closed it, or someone reused an expired name |
 
-`board({ history: name })` pages through these newest first, across every time the name was used.
+`board({ history: name })` pages through both tables newest first, across every time the name was used.
 It adds letters that named the topic, from mail's receipts, and when news was `handed` and `seen`, from session transcripts.
+`alert` tracks pending and delivered notices separately. Alerts don't count as member news.
 
 The separate `look` table records the time, top-level session, space and topic for board and channel reads, including history and search results.
 Lists leave no record. A push check counts only for notes it returns.
 A failed record doesn't stop a read, and a read never joins a topic or changes its news.
 
-At startup the plugin copies notes and posts from the older key-value store (`board/<space>` and `channel/<space>`), skipping any it already has.
-It never changes those old rows. After a rollback, the older plugin finds them as they were, but not topics, notes or posts written since.
-To roll back, undo the second commit (topics) and keep the first (mail compatibility) so queued letters still match their transcripts.
-Keep the `.commons.db` file, so that updating again brings everything back.
+To undo alerts and controls, revert alerts first, then controls. Keep `.commons.db`.
+The previous topic plugin reads `event` and ignores `control`.
+
+For a rollback past topics, keep the mail compatibility change so queued letters still match their transcripts.
+That plugin sees only the older key-value rows (`board/<space>` and `channel/<space>`).
+On upgrade, Commons copies missing notes and posts from those rows without changing them.
 
 ### Commons on Lab
 
