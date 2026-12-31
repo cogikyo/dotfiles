@@ -130,8 +130,9 @@ This covers a recording or long dictated feedback on a draft or a direction, not
   - `workflow` for a new or revised workflow, under **Workflows**.
   - `run` for commands that need root or his input. It doesn't block, so keep working until its result arrives.
     If `run` fails before it asks for root, report the failure and don't work around it.
-    - Never use it, chat, mail or a question card to get a token, password or key from him. Sudo and passkey approvals stay on it.
-    - Use a stored credential or generate one. If only he has it, hold just that step and carry on with the rest.
+  - `secret` for a token, password or key only he can supply. Prefer existing access or a stored or generated credential.
+    Use a listed `cogictl` receiver and a one-line reason. Hold only the step that needs it.
+    Never ask for the value in `run`, chat, mail or a question card. Keep sudo and passkey approvals on `run`.
   - `done` for closure, and `session_park` for Park.
   - Hiding Workflow or Publish leaves it in **Waiting**. Sending chat can invalidate it.
   - Never replay or duplicate an old review, and respect **Not now**.
