@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin";
 import { Database } from "bun:sqlite";
-import { Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { closeSync, existsSync, openSync, realpathSync, statSync } from "node:fs";
 import { RootID } from "../focus/rpc.ts";
 import { checkedQuotes } from "../mail/quotes.ts";
@@ -14,6 +14,7 @@ export const fields = { text: text(1000), source: text(300), sooner: Schema.opti
 export const draft = { text: text(1000), state: Schema.optionalKey(Schema.Literals(["done", "blocked"])) };
 export const ID = Schema.String.check(Schema.isUUID(4));
 export const Quotes = Schema.optionalKey(Schema.Array(Schema.String));
+export const Rank = Schema.optionalKey(Schema.Array(RootID).check(Schema.isBetweenLength(1, 3), Schema.isUnique()));
 
 export function checked(host: Database, space: Space, row: Note | Post) {
   const content =
@@ -27,7 +28,7 @@ function event<const K extends string, D extends Schema.Top>(kind: K, data: D) {
   return Schema.Struct({ ...base, kind: Schema.Literal(kind), data });
 }
 
-function events<R extends typeof Repo | typeof Scope>(repo: R) {
+function events<R extends Schema.Struct.Fields>(scope: R) {
   return Schema.Union([
     event(
       "open",
@@ -39,7 +40,7 @@ function events<R extends typeof Repo | typeof Scope>(repo: R) {
         ...fields,
         headline: Schema.optionalKey(Headline),
         until: Schema.Int,
-        repos: Schema.Array(repo),
+        ...scope,
         minor: Schema.optionalKey(Schema.Boolean),
       }),
     ),
@@ -55,8 +56,11 @@ function events<R extends typeof Repo | typeof Scope>(repo: R) {
   ]);
 }
 
-const Stored = events(Scope);
-export const Event = events(Repo);
+const Stored = events({
+  repos: Schema.Array(Scope),
+  rank: Rank.pipe(Schema.catchDecoding(() => Effect.succeed(Option.none()))),
+});
+export const Event = events({ repos: Schema.Array(Repo) });
 export type Event = typeof Event.Type;
 export type Stored = typeof Stored.Type;
 export type Note = Extract<Stored, { kind: "note" }>;

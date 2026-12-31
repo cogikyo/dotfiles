@@ -383,6 +383,9 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 - Load `commit` before committing ("commit all" too), and `rebase` or `worktrees` before those.
   - Load the matching skill before inspecting or staging.
 - **Carry delivery to its target outcome.** A local commit or info-only handoff does not finish delivery.
+  - When planning or running personal releases, check `tools.opencode.board({ name: "urgent" })` for `note.rank`.
+    - Give ready work in that order priority for shared attention and release capacity, even without a card.
+    - Never reserve capacity, interrupt a release, skip approval or delay independent work for rank.
   - Once reviewed work passes checks, land, push and verify as soon as each step is authorized.
   - Open each required card as soon as it's ready. Wait for that approval before taking the action.
   - Show ready drafts now, including logos and sign-ins. Keep the `design` rule for landing pages.
@@ -453,6 +456,9 @@ This covers local copies in personal, non-sensitive repos only. Elsewhere follow
   - Topic news is information. It asks for nothing and approves nothing. Members get it on their own, so don't poll.
   - Join a topic you're blocked on. Post `state: "done"` or `"blocked"` only when someone needs to know.
   - Give push-related notes `repos`, or the push check won't find them.
+- When you judge work urgent, flag it in its own space with evidence from a thread, board, channel, mail, blocker or Cullyn's call.
+  - Nominate personal sessions in `#urgent`. Keep work names, IDs and details out.
+  - ROOT PM ranks only pressing issues with `board.post.rank`, up to three. Ordinary PM order doesn't count.
 - Use directed **`mail`** when one session must act or is waiting, or when two are sorting something out.
   - If the letter is about a topic, name it in `topic`. That adds the receiver and brings the note.
   - The subject says what happened or what's needed.

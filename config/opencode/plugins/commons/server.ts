@@ -36,6 +36,7 @@ export default Plugin.define({
           "Set kind on opening: board for a notice, channel for ongoing discussion. Prefer snake_case for new channels.",
           "Every note needs a headline, text, source and until (ISO with zone or Unix ms, up to 7 days). Include repos for push matches; omit branch for all branches. Optional sooner describes an earlier end in words and does nothing by itself.",
           "Only the keeper rewrites the note with post; minor skips telling members. The keeper hands the topic to another open Owner, PM or Maintainer with keep, or closes it with clear.",
+          'Only the PM keeping personal #urgent can set post.rank: 1–3 distinct visible open personal root IDs, most pressing first. Omitting rank clears it on every rewrite, even minor. Check board({ name: "urgent" }) for note.rank before sharing release capacity.',
           "If the keeper closed or the note expired, an Owner or PM can take over by using keep with its own ID.",
           "Once a note expires, its topic takes no posts, joins or mail and matches no pushes until the keeper rewrites it. After 7 days the name is free.",
           "Nothing grants approval, holds or releases work.",

@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { RootID } from "../focus/rpc.ts";
 import { opened } from "../mail/store.ts";
 import { maintainer, standsBy } from "../sessions/roles.ts";
-import { append, checked, Distinct, fields, Headline, look, type Note, Quotes, Tagline } from "./events.ts";
+import { append, checked, Distinct, fields, Headline, look, type Note, Quotes, Rank, Tagline } from "./events.ts";
 import {
   classify,
   display,
@@ -31,7 +31,7 @@ import {
   write,
 } from "./store.ts";
 import { Entry, Heard, heard } from "./timeline.ts";
-import { blocked, live, member, parks, people, type Topic } from "./topics.ts";
+import { blocked, canRank, live, member, parks, people, ranking, type Topic } from "./topics.ts";
 
 const Draft = Schema.Struct({
   ...fields,
@@ -42,6 +42,7 @@ const Draft = Schema.Struct({
   headline: Schema.optionalKey(Headline),
   until: Schema.Union([Schema.Int, Schema.String.check(Schema.isMaxLength(64))]),
   repos: Schema.optionalKey(Schema.Array(Repo).check(Schema.isBetweenLength(1, 6))),
+  rank: Rank,
   minor: Schema.optionalKey(Schema.Boolean),
 });
 type Draft = typeof Draft.Type;
@@ -77,6 +78,7 @@ const advisory = Schema.Struct({
   name: Name,
   until: Schema.String,
   repos: Schema.Array(Repo),
+  rank: Rank,
   state,
 });
 const memberFields = { id: RootID, title: Schema.NullOr(Schema.String) };
@@ -92,6 +94,7 @@ const summary = Schema.Struct({
   members: Schema.Int,
   blocked: Schema.Int,
   newPosts: Schema.Int,
+  rank: Rank,
   note: Schema.optionalKey(Schema.Struct({ ...advisory.fields, seq: Schema.Int, quotes: Quotes })),
   followers: Schema.optionalKey(Schema.Array(Schema.Struct({ ...memberFields, heard: Schema.optionalKey(Heard) }))),
   waiting: Schema.optionalKey(
@@ -135,8 +138,31 @@ function expiry(until: Draft["until"], now: number) {
   return end;
 }
 
+async function personal({ file, signal }: Access, ids: string[]) {
+  const visible = opened(file, (host) => people(host, [], ids));
+  await Promise.all(
+    [...visible].map(async ([id, person]) => {
+      if (person.closed || (await classify(person.directory, signal).catch(() => undefined)) !== "personal")
+        visible.delete(id);
+    }),
+  );
+  signal.throwIfAborted();
+  return visible;
+}
+
+type Reading = View & Pick<Draft, "rank">;
+async function reading(here: Access, name?: string): Promise<Reading> {
+  const view = current(here);
+  if (here.space !== "personal" || (name && name !== "urgent")) return view;
+  const topic = view.topics.get("urgent");
+  const ids = topic?.note?.data.rank;
+  if (!topic || !ids || !live(topic, view.now)) return view;
+  const visible = await personal(here, [topic.keeper.id, ...ids]);
+  return { ...view, rank: ranking(topic, view.events, visible, Date.now()) };
+}
+
 function report(
-  { visible, now, topics }: View,
+  { visible, now, topics, rank }: Reading,
   { topic: name, session: author, at, data }: Note,
   kind = topics.get(name)!.kind,
 ): typeof advisory.Type {
@@ -152,11 +178,12 @@ function report(
     at: new Date(at).toISOString(),
     until: new Date(until).toISOString(),
     state: until > now ? "current" : "expired",
+    ...(name === "urgent" && rank && { rank }),
     repos: repos.map(({ key, ...repo }) => repo),
   };
 }
 
-function matches(view: View, scopes: readonly (typeof Scope.Type)[], except?: string) {
+function matches(view: Reading, scopes: readonly (typeof Scope.Type)[], except?: string) {
   return [...view.topics.values()]
     .flatMap(({ note }) =>
       note &&
@@ -189,31 +216,46 @@ function posting(view: View, { name, kind, distinct }: Draft) {
   return { kind, tagline: undefined };
 }
 
-function post(here: Access, draft: Draft, repos: readonly (typeof Scope.Type)[]) {
+async function post(here: Access, draft: Draft, repos: readonly (typeof Scope.Type)[]) {
   const { space, author: session } = here;
   const { name, kind: requested, tagline, distinct, headline, until, repos: inputs, ...body } = draft;
-  return write(here, (view, db) => {
-    const { now: at } = view;
-    const { kind, tagline: existing } = posting(view, draft);
-    if (!headline)
-      throw new Error("Add headline to post. Also add tagline for a new topic or one missing its tagline.");
-    const stamp = { space, topic: name, session, at };
-    const data = { ...body, headline, until: expiry(until, at), repos };
-    if (!existing) {
-      if (!tagline) throw new Error("Add tagline to post to say what this topic covers.");
-      if (view.reusable.has(name)) append(db, { ...stamp, kind: "close", data: { why: "expired" } });
-      append(db, { ...stamp, kind: "open", data: { kind, tagline, ...(distinct && { distinct }) } });
-    } else if (tagline && tagline !== existing)
-      throw new Error("This topic already has a tagline. Omit tagline when rewriting the note.");
-    const added = { ...stamp, kind: "note" as const, data };
-    const seq = append(db, added);
-    const others = matches(view, repos, session).filter((row) => row.name !== name);
-    const { next, ...receipt } = page(space, others.length ? "posted with overlap" : "posted", [
-      report(view, { ...added, seq }, kind),
-      ...others,
-    ]);
-    return receipt;
-  });
+  const ids = body.rank ? [session, ...body.rank] : [];
+  const eligible = body.rank && (await personal(here, ids));
+  return write(
+    here,
+    (view, db) => {
+      const { now: at } = view;
+      const { kind, tagline: existing } = posting(view, draft);
+      if (eligible) {
+        if (!canRank(space, name, kind, view.actor))
+          throw new Error("Only the PM keeping personal #urgent can set rank.");
+        const invalid = ids.some((id) => {
+          const person = view.visible.get(id);
+          return !person || person.closed || person.directory !== eligible.get(id)?.directory;
+        });
+        if (invalid) throw new Error("Rank needs visible, open personal top-level sessions.");
+      }
+      if (!headline)
+        throw new Error("Add headline to post. Also add tagline for a new topic or one missing its tagline.");
+      const stamp = { space, topic: name, session, at };
+      const data = { ...body, headline, until: expiry(until, at), repos };
+      if (!existing) {
+        if (!tagline) throw new Error("Add tagline to post to say what this topic covers.");
+        if (view.reusable.has(name)) append(db, { ...stamp, kind: "close", data: { why: "expired" } });
+        append(db, { ...stamp, kind: "open", data: { kind, tagline, ...(distinct && { distinct }) } });
+      } else if (tagline && tagline !== existing)
+        throw new Error("This topic already has a tagline. Omit tagline when rewriting the note.");
+      const added = { ...stamp, kind: "note" as const, data };
+      const seq = append(db, added);
+      const others = matches(view, repos, session).filter((row) => row.name !== name);
+      const { next, ...receipt } = page(space, others.length ? "posted with overlap" : "posted", [
+        report({ ...view, rank: body.rank }, { ...added, seq }, kind),
+        ...others,
+      ]);
+      return receipt;
+    },
+    ids,
+  );
 }
 
 async function transfer(here: Access, name: string, to?: string) {
@@ -248,7 +290,7 @@ async function transfer(here: Access, name: string, to?: string) {
   );
 }
 
-function details(here: Access, view: View, topic: Topic) {
+function details(here: Access, view: Reading, topic: Topic) {
   const { note } = topic;
   return opened(here.file, (host) => {
     host.run("BEGIN");
@@ -266,7 +308,7 @@ function details(here: Access, view: View, topic: Topic) {
 }
 
 async function list(here: Access, name?: string, offset?: number) {
-  const view = current(here);
+  const view = await reading(here, name);
   const { now } = view;
   const blocks = await parks(here, view.visible);
   const topics = [...view.topics.values()]
@@ -288,6 +330,7 @@ async function list(here: Access, name?: string, offset?: number) {
       members: members.size,
       blocked: waiting.length,
       newPosts: posts.filter((row) => row.seq > (note?.seq ?? 0)).length,
+      ...(!name && topic.name === "urgent" && view.rank && { rank: view.rank }),
       ...(name && { ...details(here, view, topic), waiting }),
     });
   }
@@ -301,7 +344,7 @@ export async function run(here: Access, input: typeof Input.Type): Promise<typeo
   if (input.push) {
     try {
       const scope = await resolve(input.push, space, signal);
-      const rows = matches(current(here), [scope]);
+      const rows = matches(await reading(here), [scope]);
       const result = page(space, rows.length ? "current advisories" : none, rows, input.offset);
       look(
         here,

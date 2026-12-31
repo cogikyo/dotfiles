@@ -11,7 +11,7 @@ import { classify, display } from "./policy.ts";
 import { body, type Snapshot, type Topic as Card } from "./rpc.ts";
 import { recent } from "./store.ts";
 import { receipts, traces, type Notice, type Version } from "./timeline.ts";
-import { blocked, live, member, people, projectAll, type Topic } from "./topics.ts";
+import { blocked, live, member, people, projectAll, ranking, type Topic } from "./topics.ts";
 
 const iso = (at: number) => new Date(at).toISOString();
 const space = "personal";
@@ -244,7 +244,9 @@ async function build(source: Source, rows: Stored[], topic: Topic, cache: Cache)
     cache.card = card(topic, detail);
     cache.key = key;
   }
-  return cache.card!;
+  const result = cache.card!;
+  const rank = ranking(topic, rows, visible, Date.now());
+  return rank && result.note ? { ...result, note: { ...result.note, rank } } : result;
 }
 
 function publish(topics: Card[], visible: Visible) {

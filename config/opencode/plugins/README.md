@@ -195,6 +195,18 @@ A post with `state: "blocked"` does the same until that member posts `done` or l
 Names are lowercase, up to 48 characters. `text` takes 1,000 characters, `source` 300, and `headline` and `tagline` 160 each.
 Reads return up to 20 dated rows per page, or fewer past 40 KB. Pass `next` as `offset` to read the `omitted` rest.
 
+### Urgent work
+
+Only the PM keeping the personal `urgent` channel can set `board.post.rank`.
+Give one to three distinct, visible, open personal top-level session IDs in priority order.
+Ranking a session doesn't join it to the topic.
+Each rewrite replaces the list. Omitting it clears the order even on a `minor` edit.
+
+Before sharing release capacity, read `board({ name: "urgent" })` for `note.rank`.
+The topic list and matching push checks show `rank` on the row.
+Only the current note counts. The order disappears on expiry, keeper transfer or loss of PM eligibility.
+Reads omit ineligible sessions and leave `rank` out of history and news.
+
 ### Push check
 
 Only notes with `repos` can match a push. Give up to six `{ repo, remote, branch? }` targets in the same space.
@@ -265,7 +277,7 @@ Only a deliberate action writes a row, and nothing is edited, pruned or capped. 
 | Kind     | Records                                               |
 | -------- | ----------------------------------------------------- |
 | `open`   | Kind, tagline and `distinct` if given                 |
-| `note`   | The note, its end, `repos` and `minor`                |
+| `note`   | The note, its end, `repos`, `minor` and `rank`        |
 | `post`   | Text and `state`                                      |
 | `remove` | Which post its author hid                             |
 | `keep`   | The new keeper                                        |
@@ -292,6 +304,9 @@ Poll as well: lookups, expiry, session changes and mail can change the result wi
 The snapshot leaves out work, automations and `REFUSALS` trees, and checks both ends of each letter.
 Closed and research sessions keep their posts but don't count as active members of a topic.
 The snapshot uses `ongoing` for a Maintainer's role and `contributor` for a task Contributor.
+Only the current personal `#urgent` note can carry `topics[].note.rank`.
+Deploy the Lab reader before the plugin.
+To undo, clear the order and confirm Lab stored the change before reverting the plugin, then Lab.
 
 `handed` and `looked` count distinct sessions and show the latest record for each of the 20 most recent.
 A session counts as having seen a note if it got the full note in news and finished a reply, or looked it up by board or push since that version.

@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
 import { flat } from "../mail/mail.ts";
 import { opened } from "../mail/store.ts";
 import { screen } from "../sessions/inventory.ts";
@@ -119,6 +120,30 @@ export function projectAll(events: Stored[], visible: Map<string, Person>) {
 
 export function live(topic: Topic, now: number) {
   return !topic.note || topic.note.data.until > now;
+}
+
+export function canRank(space: Space, name: string, kind: Topic["kind"], keeper: Person) {
+  return (
+    space === "personal" &&
+    name === "urgent" &&
+    kind === "channel" &&
+    !keeper.closed &&
+    keeper.role?.role === "coordinator"
+  );
+}
+
+export function ranking(topic: Topic, rows: Stored[], visible: Map<string, Person>, now: number) {
+  const { name, kind, note } = topic;
+  if (!note?.data.rank || !live(topic, now) || note.session !== topic.keeper.id) return;
+  if (rows.some((row) => row.topic === name && row.kind === "keep" && row.seq > note.seq)) return;
+  const present = (id: string) => {
+    const person = visible.get(id);
+    return person && !person.closed && existsSync(person.directory) ? person : undefined;
+  };
+  const keeper = present(note.session);
+  if (!keeper || !canRank(note.space, name, kind, keeper)) return;
+  const rank = note.data.rank.filter(present);
+  return rank.length ? rank : undefined;
 }
 
 export const member = ({ id, title }: Person) => ({ id, title });

@@ -2,7 +2,7 @@ import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
 import { At, RootID } from "../focus/rpc.ts";
 import { Named } from "../sessions/roles.ts";
-import { draft, How } from "./events.ts";
+import { draft, How, Rank } from "./events.ts";
 import { Name, shown } from "./policy.ts";
 
 const ids = Schema.Array(RootID).check(Schema.isMaxLength(500));
@@ -21,7 +21,9 @@ const Topic = Schema.Struct({
   last: At,
   until: optional(At),
   recheck: optional(At),
-  note: optional(Schema.Struct({ ...version, source: Schema.String, sooner: optional(Schema.String), seen: ids })),
+  note: optional(
+    Schema.Struct({ ...version, source: Schema.String, sooner: optional(Schema.String), seen: ids, rank: Rank }),
+  ),
   versions: Schema.Array(Schema.Struct(version)).check(Schema.isMaxLength(10)),
   versions_omitted: Schema.Int,
   waiting: Schema.Array(
