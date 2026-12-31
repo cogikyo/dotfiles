@@ -655,6 +655,35 @@ function sweep(args: string[], dir: string | undefined): boolean {
   return (roots.length > 0 ? roots : ["."]).every((root) => removable(root, dir));
 }
 
+function broadFind({ command, dir }: Launch) {
+  if (command[0] !== "find") return false;
+  const args = argv(command);
+  const limit = args.findLastIndex((word, index) => word === "-maxdepth" && !swept(args, index));
+  if (limit >= 0) {
+    const depth = args[limit + 1];
+    if (!/^\d+$/u.test(depth) || Number(depth) <= 2) return false;
+  }
+  let at = 1;
+  while (at < args.length) {
+    if (/^-[HLPO]/u.test(args[at])) at++;
+    else if (args[at] === "-D") at += 2;
+    else break;
+  }
+  if (args[at] === "--") at++;
+  const roots: string[] = [];
+  while (at < args.length && !/^[-(!,)]/u.test(args[at])) roots.push(args[at++]);
+  return (roots.length > 0 ? roots : ["."]).some((root) => {
+    const target = literalPath(root, dir);
+    if (target === undefined) return false;
+    try {
+      const real = located(target);
+      return real === "/" || real === temp;
+    } catch {
+      return false;
+    }
+  });
+}
+
 function collected([, ...args]: Command) {
   return options(args, 0, systemd).found.some(
     ({ flag, value }) =>
@@ -1471,6 +1500,11 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
     raise(
       `\`rm\`, \`find -delete\`, and \`find -exec rm\` take only paths inside ${temp}/, written literally or through a variable assigned earlier in the command, absolute or relative to a known directory (\`workdir\`, or \`cd <dir> &&\`), without \`..\`, a trailing slash, or a top-level glob, and \`xargs rm\` is not allowed; move anything else to trash with \`trash -- <path>\``,
       `it deletes for good, and not clearly inside ${temp}`,
+    );
+  }
+  if ([...launched, ...spaced].some(broadFind)) {
+    found.add(
+      `\`find\` from \`/\` or \`${temp}\` requires \`-maxdepth 2\` or less. For a deeper search, use the path you were given, your repo, your task folder or a narrower system folder. For renders, have Collab send the check to \`verify/browser\`.`,
     );
   }
   const dynamic = launched.filter(({ command: [name] }) => unresolved(name));

@@ -1939,6 +1939,11 @@ It does not inspect saved scripts or resolve runtime-built paths.
 Every agent runs the same unified shell `inspect()` checks in `guard/policy.ts`.
 In covered personal repos, use [Local cleanup](#local-cleanup) instead of deleting a branch or removing a worktree through Git or the native tool.
 For older copies, [registration](#local-cleanup) needs proof that the creation command itself succeeded, not just that its shell exited successfully.
+
+The guard refuses a local `find` if any starting path resolves to `/` or `/tmp/opencode` and the last `-maxdepth` is above 2 or missing.
+It skips paths it can't resolve, such as a relative path after `cd` in a subshell.
+This depth limit applies only to `find` in the `shell` tool.
+
 `rm`, `find -delete`, and `find -exec rm` require paths inside `/tmp/opencode/`, written literally or through variables assigned earlier in the command, absolute or relative to a known `workdir` or `cd <dir> &&` target.
 `rm` is checked behind any command (`noglob`, `busybox`, and others) except subcommand-style `rm` under `docker`, `podman`, `nerdctl`, `kubectl`, `npm`, `pnpm`, `yarn`, `bun`, `cargo`, and `brew`; any `rm` inside a `find -exec` segment is handled by the `find` check (allowing `{}`).
 For `rm`, this includes quoted, unchanged variables from `mktemp -d` under `/tmp/opencode` earlier in the same command; templates must not contain whitespace.
