@@ -33,9 +33,9 @@ export default Plugin.define({
         name: "board",
         description: [
           "Current notes in this work or personal space. Open top-level sessions only; scout/* children can read. No secrets.",
-          "{} lists topics. Read by name for subscribers and levels, history for all events. Check push with checkout path, named remote and destination branch. Pass next as offset.",
+          "{} lists topics. Read by name for subscribers and levels, history for past events. Check push with checkout path, named remote and destination branch. Pass next as offset.",
           "Use subscribe: {name, reason} for a topic; add post (first post ID) for one discussion. Repeat to replace settings. Use unsubscribe: {name, post?} for the same scope.",
-          "Defaults: levels=all, bell=false. Set levels=important for important and urgent only. Alerts wait until next turn unless bell=true: important can wake you, urgent can join your next step, standard still waits.",
+          "Defaults: levels=all, bell=false. Set levels=important for important and urgent only. Alerts wait until your next eligible turn unless bell=true: important can wake you, urgent can join your next step, standard still waits.",
           "An Owner, PM or Maintainer opens with post and becomes keeper. Give kind (board for notices, channel for discussion; prefer snake_case for channels), tagline and, for similar names, distinct explaining why. Supply missing taglines on rewrite.",
           "Notes need headline, text, source and until (ISO with zone or Unix ms, within 7 days). Pair level (important or urgent) with why; omit both for standard. Optional sooner describes an earlier end without enforcing it. Omit branch in repos for all branches.",
           "Only the keeper rewrites with post (minor skips member news, not alerts), transfers with keep to another open Owner, PM or Maintainer, or closes with clear.",

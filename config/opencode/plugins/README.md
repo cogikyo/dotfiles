@@ -156,20 +156,21 @@ Other children can't, so reviewers form their own view first.
 The caller's directory selects **work** under `~/LeadPier` or `~/trend`, including linked worktrees elsewhere.
 Other checkouts use **personal** only if both the checkout and its main checkout pass `personal` in `guard/policy.ts`.
 Topics stay in the space where they were opened.
+Board reads, including history, omit subscription records for sessions now outside that space.
 Reads leave out missing sessions and `REFUSALS` trees, including forks. If a topic's keeper or the author of its note is one of them, the whole topic is hidden.
 Keep secrets out. These filters govern tool results, not direct SQL access.
 
 ### Board and channel calls
 
-| `board` call                         | Result                                               |
-| ------------------------------------ | ---------------------------------------------------- |
-| `{}`                                 | Topics with keeper, headline, age, end and counts    |
-| `{ name }`                           | Note, blockers, member news, subscribers and levels  |
-| `{ history: name }`                  | Everything that happened in it, even after it closed |
-| `{ push: { repo, remote, branch } }` | Current notes that match a push                      |
-| `{ post: { name, … } }`              | Opens a topic or rewrites its note                   |
-| `{ keep: { name, to } }`             | Hands it to another session                          |
-| `{ clear: name }`                    | Closes it                                            |
+| `board` call                         | Result                                              |
+| ------------------------------------ | --------------------------------------------------- |
+| `{}`                                 | Topics with keeper, headline, age, end and counts   |
+| `{ name }`                           | Note, blockers, member news, subscribers and levels |
+| `{ history: name }`                  | Topic history, even after closure                   |
+| `{ push: { repo, remote, branch } }` | Current notes that match a push                     |
+| `{ post: { name, … } }`              | Opens a topic or rewrites its note                  |
+| `{ keep: { name, to } }`             | Hands it to another session                         |
+| `{ clear: name }`                    | Closes it                                           |
 
 An Owner, PM or Maintainer opens a topic with its first note and becomes its keeper. Only the keeper can rewrite the note.
 
@@ -220,7 +221,7 @@ Weigh current matches or ask their authors. The usual push rules apply even if t
 Mail's step hook adds news to a member's turn without starting one.
 It skips notes and posts already covered by alerts.
 
-- A member added by mail, a park or a handover gets the tagline, keeper and full note at its next model step.
+- A member added by mail, a park or a handover gets the tagline, keeper and full note at its next eligible step.
   - Joining or posting on your own skips that note.
 - After that, a turn's first step brings one line per batch of changes, when someone else rewrote the note or posted.
   - One changed topic shows its headline, the number of new posts and any new members.
@@ -239,16 +240,23 @@ A line or digest doesn't prove the member read the full note.
 
 Subscribing doesn't join a topic. A tag never duplicates a subscription alert.
 Quiet alerts arrive together next turn, with the text and why you got it.
-Stops, parks, snoozes and open approval cards make every alert quiet.
+Each notice stops at 12 items or 24,000 characters and says how many more to read in board history.
+
+Pending user input, job or subagent notices and queued mail delay bells.
+Stops, parks, snoozes, open approval cards and open read pages turn bells quiet.
+While those cards or pages are open, quiet alerts and member summaries wait for a turn after they settle.
 
 Each receiver can hear one bell per topic every 10 minutes and four across topics per hour.
-At most 20 receivers get a bell per post. The rest get quiet alerts.
+In any 10 minutes, each topic and each author can ring at most 20 distinct receivers.
+An alert starts at depth one, or one above the deepest bell its author received on that topic in the past hour.
+Beyond depth three or any other limit, alerts arrive quietly.
 
 `board({ name })` shows who subscribed and why, the level mix and counts of wakes and interruptions.
-The database records who woke: in `pulse` rows with `act='alert'`, `session` received it, `peer` sent it and `effect` records a wake or interruption.
-Delivery doesn't prove anyone read it.
+Both spaces count delivered `alert` rows: `session` identifies the receiver and `effect` records a wake or interruption.
+`pulse` records personal activity only. Delivery doesn't prove anyone read it.
 
-Closing a session ends its subscriptions. Closing or expiring a topic ends everyone's, even if the keeper renews it.
+Closing or archiving a session ends its subscriptions.
+Closing or expiring a topic ends everyone's, even if the keeper renews it.
 
 ### Keepers and reminders
 
@@ -319,7 +327,7 @@ On upgrade, Commons copies missing notes and posts from those rows without chang
 
 ### Commons on Lab
 
-`commons.snapshot({})` returns live personal topics and the Dashboard counts. `rpc.commons.changed` signals a topic write.
+`commons.snapshot({})` returns live personal topics and the Dashboard counts. `rpc.commons.changed` signals personal activity.
 Poll as well: lookups, expiry, session changes and mail can change the result without a topic write.
 The snapshot leaves out work, automations and `REFUSALS` trees, and checks both ends of each letter.
 Closed and research sessions keep their posts but don't count as active members of a topic.
