@@ -49,7 +49,7 @@ export const Input = Schema.Struct({
   completed: Schema.optional(
     Schema.Literal(true).annotate({
       description:
-        "Only for verified Park or Project Snooze completion: use info, replyTo the exact request ID, and put proof in body.",
+        "Only for verified Park or Project Snooze completion: use info, replyTo the exact request ID, and put proof in body. If you'll owe that session another result, send that promise first in its own info letter without completed or replyTo, and wait for its receipt.",
     }),
   ),
   level: Schema.optional(

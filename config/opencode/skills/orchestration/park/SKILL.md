@@ -149,6 +149,12 @@ The quote from a proposal must still be in the running plan. An agent’s later 
 
 - **blocked:** one open, reachable root owes the exact result. Follow **Observable conditions**.
   You can also cite direct mail from that peer establishing the prerequisite.
+  A `completed` letter settles only the earlier request, even if it mentions another promise.
+  If that peer still owes you a result, try the quiet wait anyway, citing the completion if it's all you have.
+  The tool tells you when mail is waiting.
+  Read it at the next step, then retry with the separate promise as `source`.
+  If there's still no proof, don't offer Park or ask for new proof.
+  Finish independent work, then end the turn saying what you're waiting for. Mail still reaches you at idle.
 - **time** or **soak:** use the time or duration Cullyn agreed to, 1 minute to 366 days ahead.
   Use the agreed window itself, never a preparation slot or a delay you chose.
 
@@ -289,7 +295,10 @@ Use one route and check the returned `park.wake` before reporting success.
   - Pass `blocked` with `on` set to that ID and `condition` set to the specific result.
   - Only an applied park queues one `info` request and records `wake.request`. Never send a second request.
   - On an unconfirmed save, check `parked` and the peer's progress before retrying.
-  - As the peer, verify the exact result, then send `info` with `replyTo` that ID, `completed: true` and evidence in `body`.
+  - As the peer, verify the exact result before replying.
+  - If you'll owe that session another result, first send the promise in its own `info` letter without `completed` or `replyTo`.
+    Confirm it was stored before sending the completion. Never send the two in parallel.
+  - Send the completion as `info` with `replyTo` set to `wake.request`, `completed: true` and evidence in `body`.
   - Only for a self-park under **Owners and PMs**, send the evidence without `completed` if the park ended and the server refuses completion.
   - Omit `completed` for status, failure or uncertainty. Never acknowledge just to reply.
 - **Script:** only after a fresh Park menu `check` pick, register the authorized check in the session being parked.

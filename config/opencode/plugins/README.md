@@ -438,9 +438,10 @@ Before queuing a new [Workflow](#workflow) or [Publish](#publish) card, the sess
 If the tool says `No review queued`, read the mail, reconsider the offer and call the tool again only if the offer still fits.
 This check leaves existing cards and approved work alone.
 
-Before a session parks itself, it checks for pending letters it can read on its next step.
+Before a session parks itself or offers its own Park card, it checks for pending letters it can read on its next step.
 If `session_park` says `not parked`, read those letters and reconsider the wait before trying again.
-For an Owner or PM self-park, every `update` counts. For other quiet waits, only replies from the proposed blocker count as updates to read first.
+For an Owner or PM self-park, every `update` counts.
+For other quiet waits and your own Park offers, only replies from the proposed blocker count as updates to read first.
 
 `mail/timing.ts` decides when `standard` mail starts a turn without passing the wake check for sessions that count as idle:
 
@@ -2996,6 +2997,8 @@ The server checks the source before sending a request or setting an alarm. It ad
 The caller checks that the citation actually proves the prerequisite, that no later decision supersedes it and that `next` is still approved.
 
 - **One peer result:** use `blocked` with the exact condition. Cite the prerequisite in the waiting session’s scope or the direct mail between the two roots.
+  A `completed` letter settles only the earlier request, even if it mentions another promise.
+  If a quiet wait or your own Park offer tells you to read pending mail, read it at the next step and retry the quiet wait with the separate promise as `source`.
 - **Agreed time or soak:** use `time` or `soak` 1 minute to 366 days ahead.
   Cite the actual agreement, never a slot chosen by a peer.
 - **Running external job:** only Collab can set its own [work wait](#work-waits).
@@ -3176,6 +3179,8 @@ After three consecutive alarms the tool refuses another wait. Collab explains an
   - Only the current saved park can wake an eligible idle peer for that request.
   - If the save is unconfirmed, check `parked` before retrying. Do not send a second request.
   - The peer must receive the request and verify the exact condition before replying.
+  - If the peer owes the same session another result, it first sends that promise in its own `info` letter without `completed` or `replyTo`.
+    It confirms storage before sending the completion. The recipient can still see the completion first.
   - Only delivered `info` from that peer with `replyTo` set to `wake.request`, `completed: true` and evidence in `body` can clear the link by mail.
   - The server rechecks the park timestamp, condition and request ID against the current link.
   - Progress, acknowledgments and replies to older requests do not qualify.

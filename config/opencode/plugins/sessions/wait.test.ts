@@ -5,13 +5,18 @@ import { Effect, Schema } from "effect";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { clearOfCards, protect } from "../mail/admission.ts";
+import { Consumer, register } from "../mail/consumer.ts";
+import { Receipts } from "../mail/receipts.ts";
+import { attach } from "../mail/store.ts";
+import { assess } from "../mail/verdicts.ts";
 import { picker } from "./decision.ts";
 import { parked, waitName, type Park } from "./park.ts";
 import { propose } from "./roles.ts";
 import plugin from "./server.ts";
 
 const root = "ses_root";
-const directory = "/project/checkout";
+const directory = tmpdir();
 const location = { directory, project: { id: "project" } };
 const wait = {
   why: "Colab evaluation",
@@ -46,16 +51,19 @@ function fixture() {
   db.run(
     "CREATE TABLE session_message (session_id TEXT, id TEXT PRIMARY KEY, seq INTEGER, type TEXT, data TEXT, time_created INTEGER)",
   );
-  db.run("CREATE TABLE session_inbox (session_id TEXT, id TEXT, type TEXT)");
-  db.run("CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, data TEXT)");
+  db.run(`CREATE TABLE session_inbox (session_id TEXT, id TEXT, type TEXT, payload TEXT, delivery TEXT,
+    wake_on_restart INTEGER, time_created INTEGER, enqueued_seq INTEGER)`);
+  db.run("CREATE TABLE session_part (session_id TEXT, message_id TEXT, ordinal INTEGER, type TEXT, data TEXT)");
+  db.run("CREATE TABLE event_sequence (aggregate_id TEXT, seq INTEGER)");
+  db.run("INSERT INTO event_sequence VALUES (?, 1)", [root]);
   db.run("CREATE TABLE job (session_id TEXT, status TEXT)");
   db.run("CREATE TABLE kv (key TEXT, value TEXT)");
   db.run(
     "CREATE TABLE automation (id TEXT, session_id TEXT, name TEXT, status TEXT, next_due_at INTEGER, action TEXT)",
   );
-  db.run(
-    "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, metadata TEXT, time_busy INTEGER, time_idle INTEGER, workspace_id TEXT, idle_outcome TEXT, time_suspended INTEGER, time_compacting INTEGER, doorbell INTEGER)",
-  );
+  db.run(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, metadata TEXT,
+    time_busy INTEGER, time_idle INTEGER, workspace_id TEXT, idle_outcome TEXT, time_suspended INTEGER, time_compacting INTEGER,
+    doorbell INTEGER DEFAULT 0, fork_session_id TEXT, time_archived INTEGER, time_created INTEGER DEFAULT 1, revert TEXT, model TEXT)`);
   const add = (id: string, metadata: object, parentID?: string) =>
     db.run(
       "INSERT INTO session_v2 (id, parent_id, directory, title, metadata) VALUES (?1, ?2, ?3, 'Release Work', ?4)",
@@ -67,7 +75,7 @@ function fixture() {
   const state: { revert?: { messageID: string }; archived?: number } = {};
   const get = (id = root) => {
     const row = db
-      .query<{ title: string; metadata: string; parent_id: string | null }, [string]>(
+      .query<{ title: string; metadata: string; parent_id: string | null; time_busy: number | null }, [string]>(
         "SELECT * FROM session_v2 WHERE id = ?1",
       )
       .get(id)!;
@@ -75,24 +83,25 @@ function fixture() {
       id,
       title: row.title,
       location,
-      time: { archived: state.archived },
+      time: { archived: state.archived, busy: row.time_busy ?? undefined },
       revert: state.revert,
       parentID: row.parent_id ?? undefined,
       metadata: JSON.parse(row.metadata) as Record<string, unknown>,
     };
   };
   let seq = 0;
-  const deliver = (type: string, metadata: object, id?: string, text?: string) => {
+  const append = (type: string, data: object, id?: string, sessionID = root) => {
     seq++;
     db.run("INSERT INTO session_message VALUES (?1, ?2, ?3, ?4, ?5, ?6)", [
-      root,
+      sessionID,
       id ?? `msg_${seq}`,
       seq,
       type,
-      JSON.stringify({ metadata, text }),
+      JSON.stringify(data),
       Date.now(),
     ]);
   };
+  const deliver = (type: string, metadata: object, id?: string, text?: string) => append(type, { metadata, text }, id);
   deliver("user", {});
   const messages = (id: string): Message[] =>
     db
@@ -111,7 +120,7 @@ function fixture() {
   const calls: string[] = [];
   const requests: Request[] = [];
   const errors = { create: false, write: false };
-  const hooks = { created: () => {} };
+  const hooks = { created: () => {}, listed: () => {} };
   const automation = {
     async create(request: Request) {
       if (errors.create) throw new Error("Automations disabled");
@@ -161,6 +170,7 @@ function fixture() {
     messages,
     automation,
     add,
+    append,
     deliver,
     status: () => {
       const result = {
@@ -190,6 +200,7 @@ function fixture() {
 
 async function load(world: ReturnType<typeof fixture>) {
   const tools = new Map<string, Tool>();
+  const questions: { state: string }[] = [];
   let context!: (event: Context) => Promise<void>;
   let prompt!: (event: { sessionID: string; metadata: object }) => Promise<void> | void;
   let subscribed: string[] = [];
@@ -198,13 +209,21 @@ async function load(world: ReturnType<typeof fixture>) {
     location,
     app: { channel: "dev" },
     rpc: Object.assign(
-      () => ({ list: async () => ({ questions: [] }), state: async () => ({}), get: async () => undefined }),
+      () => ({
+        list: async () => {
+          world.hooks.listed();
+          return { questions };
+        },
+        state: async () => ({}),
+        get: async () => undefined,
+      }),
       { register: async () => {} },
     ),
     experimental: { automation: world.automation },
     storage: world.storage,
     session: {
       ...world.session,
+      context: async () => [],
       form: { list: async () => [] },
       hook: async (name: string, fn: typeof context & typeof prompt) => {
         if (name === "context") context = fn;
@@ -234,9 +253,10 @@ async function load(world: ReturnType<typeof fixture>) {
     const close = await Effect.runPromise(Effect.promise(() => Promise.resolve(plugin.setup(ctx as never))));
     return {
       close,
+      questions,
       run: async (input: object, options: object = {}, name = "session_park") => {
         const tool = tools.get(name)!;
-        if ("basis" in input) world.status();
+        if ("basis" in input && !("messageID" in options)) world.status();
         const result = await tool.execute(Schema.decodeUnknownSync(tool.input)(input), {
           sessionID: root,
           agent: "collab",
@@ -300,6 +320,177 @@ async function harness() {
     },
   };
 }
+
+const promise = "I'll send the scores.";
+const result = "The evaluation finished.";
+
+function mailbox(h: Awaited<ReturnType<typeof harness>>) {
+  const peer = "ses_peer";
+  const box = new Receipts(h.file, ":memory:");
+  const detach = attach(box);
+  const unregister = register(box, location, { forms: async () => [], permissions: async () => [] });
+  const consumer = new Consumer(box, {
+    cold: () => false,
+    clearOfCards,
+    guard: () => "clear",
+    authorize: () => true,
+    reserve: () => () => {},
+    outcome: () => "in-flight",
+    synthetic: async ({ id, sessionID, text, description, metadata }) =>
+      h.append("synthetic", { text, description, metadata }, id, sessionID),
+  });
+  const step = async (first = false) => {
+    const event: Parameters<Consumer["step"]>[0] = { sessionID: root, first, messages: [] };
+    const failure = await consumer.step(event, location);
+    if (failure) throw failure.error;
+    for (const message of event.messages) h.append("synthetic", message);
+    return event.messages.map(({ metadata }) => metadata?.id);
+  };
+  let call = 0;
+  const park = (condition: string, basis?: { source: string; quote: string }) => {
+    const messageID = `msg_park${++call}`;
+    h.append("assistant", { finish: "tool-calls" }, messageID);
+    const wake = { kind: "blocked", on: peer, condition };
+    if (basis) return h.run({ ...wait, wake, basis: { ...wait.basis, ...basis } }, { messageID });
+    return Effect.runPromise(Effect.promise(() => h.run({ ...manual, wake, ask: true, resume: true }, { messageID })));
+  };
+  return {
+    step,
+    start: async () => {
+      await h.session.update({ sessionID: root, metadata: { sessionRole: propose(root, "task", "Scores") } });
+      h.deliver("user", {}, "msg_start", "Wait for the evaluation.");
+      await park("Evaluation finished", { source: "msg_start", quote: "Wait for the evaluation." });
+      await consumer.sweep();
+    },
+    promise: () =>
+      box.send(
+        { sessionID: peer, messageID: "msg_next", id: "next" },
+        { to: root, kind: "info", subject: "Next", body: promise },
+      ),
+    read: async () => {
+      await assess(box, { model: "test", ask: async () => ({ decision: "wake", note: "" }) }, consumer, {
+        signal: new AbortController().signal,
+        wake: () => {},
+      });
+      await consumer.sweep();
+      h.append("assistant", { finish: "stop" });
+    },
+    complete: async (body = result) => {
+      const wake = h.park()?.wake;
+      if (wake?.kind !== "blocked") throw new Error("Missing first park");
+      const done = box.send(
+        { sessionID: peer, messageID: "msg_done", id: "done" },
+        { to: root, kind: "info", subject: "Result", body, replyTo: wake.request, completed: true },
+      );
+      await consumer.sweep();
+      h.db.run("UPDATE session_v2 SET time_busy = 3 WHERE id = ?", [root]);
+      expect(await step(true)).toEqual([]);
+      expect(await h.context()).toContain(done.id);
+      expect(h.park()).toBeUndefined();
+      return done;
+    },
+    retry: (source: string, quote = promise) => park("Scores ready", { source, quote }),
+    offer: () => park("Scores ready"),
+    [Symbol.dispose]: () => {
+      unregister();
+      detach();
+      box.db.close();
+    },
+  };
+}
+
+test.each(["already read", "pending at quiet wait", "pending at Park offer"])(
+  "a Contributor can wait quietly for the next result: promise %s",
+  async (state) => {
+    await using h = await harness();
+    using mail = mailbox(h);
+    await mail.start();
+    const next = mail.promise();
+    if (state === "already read") {
+      await mail.read();
+      expect(h.messages(root).some(({ id }) => id === next.id)).toBe(true);
+    }
+    const done = await mail.complete();
+    if (state !== "already read") {
+      const attempt = state === "pending at Park offer" ? mail.offer() : mail.retry(done.id, result);
+      await rejects(attempt, /Read the pending mail at the next step/);
+      expect(h.park()).toBeUndefined();
+      expect(h.metadata().parkAsk).toBeUndefined();
+      expect(await mail.step()).toEqual([next.id]);
+    }
+    await mail.retry(next.id);
+    expect(h.park()?.wake).toMatchObject({
+      kind: "blocked",
+      on: "ses_peer",
+      condition: "Scores ready",
+      request: expect.any(String),
+    });
+  },
+);
+
+test.each([result, `${result} ${promise}`])("a completion cannot prove the next wait: %s", async (body) => {
+  await using h = await harness();
+  using mail = mailbox(h);
+  await mail.start();
+  const done = await mail.complete(body);
+  await rejects(
+    mail.retry(done.id, body === result ? result : promise),
+    /only settles the earlier request.*separate promise, cite that letter.*don't offer Park or ask for new proof/,
+  );
+  expect(h.park()).toBeUndefined();
+});
+
+test("an open card blocks quiet waits and Park offers without releasing the pending promise", async () => {
+  await using h = await harness();
+  using mail = mailbox(h);
+  await mail.start();
+  mail.promise();
+  const done = await mail.complete();
+  h.questions.push({ state: "open" });
+  await rejects(mail.retry(done.id, result), /leave active work, existing holds, open decisions and dismissals intact/);
+  expect(await mail.step()).toEqual([]);
+  await rejects(mail.offer(), /leave active work, existing holds, open decisions and dismissals alone/);
+  expect(await mail.step()).toEqual([]);
+  expect(h.metadata().parkAsk).toBeUndefined();
+  expect(h.park()).toBeUndefined();
+});
+
+test("a job started during the card check blocks a quiet wait before mail is released", async () => {
+  await using h = await harness();
+  using mail = mailbox(h);
+  await mail.start();
+  mail.promise();
+  const done = await mail.complete();
+  h.hooks.listed = () => h.db.run("INSERT INTO job VALUES (?, 'running')", [root]);
+  await rejects(mail.retry(done.id, result), /leave active work, existing holds, open decisions and dismissals intact/);
+  expect(await mail.step()).toEqual([]);
+  expect(h.park()).toBeUndefined();
+});
+
+test("a self-offer doesn't redirect to pending mail while a decision is settling", async () => {
+  await using h = await harness();
+  using mail = mailbox(h);
+  await mail.start();
+  mail.promise();
+  await mail.complete();
+  const release = protect(root);
+  try {
+    expect((await mail.offer()).content).toContain("Queued Park for review");
+    expect(h.metadata().parkAsk).toBeDefined();
+  } finally {
+    release();
+  }
+});
+
+test("a self-offer still queues Park without pending mail", async () => {
+  await using h = await harness();
+  using mail = mailbox(h);
+  await mail.start();
+  await mail.complete();
+  expect((await mail.offer()).content).toContain("Queued Park for review");
+  expect(h.metadata().parkAsk).toBeDefined();
+  expect(h.park()).toBeUndefined();
+});
 
 test("wait uses an ownerless native one-shot, survives same-input requests and is never PM due", async () => {
   await using h = await harness();

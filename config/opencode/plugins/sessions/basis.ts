@@ -92,16 +92,14 @@ function fromPeer(file: string, id: string, peer: string, { basis: { source, quo
   if (handoff && source !== handoff) return false;
   const [from, to] = handoff ? [id, peer] : [peer, id];
   const letters = box.atomic((db) => box.correspondence(db, to, from, source).received);
-  return letters.some(
-    ({ mail, parked }) =>
-      !parked &&
-      !mail.automation &&
-      !mail.completed &&
-      mail.id === source &&
-      mail.from === from &&
-      mail.to === to &&
-      mail.body.includes(quote),
-  );
+  return letters.some(({ mail, parked }) => {
+    if (parked || mail.automation || mail.id !== source || mail.from !== from || mail.to !== to) return false;
+    if (!mail.completed) return mail.body.includes(quote);
+    if (handoff) return false;
+    throw new Error(
+      "session_park: that letter only settles the earlier request, so nothing in it can start a new wait. If that peer already sent a separate promise, cite that letter. Otherwise don't offer Park or ask for new proof. Finish any independent work, then end the turn saying what you're waiting for. Mail still reaches an idle session.",
+    );
+  });
 }
 
 function exactAnswer(file: string, id: string, source: string, quote: string) {

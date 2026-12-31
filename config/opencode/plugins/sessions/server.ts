@@ -835,7 +835,7 @@ export default Plugin.define({
                 tag(caller.title)?.flags.includes("refusals")
               )
                 throw new Error("session_park: only open roots may propose a park");
-              return asks.offer(session, { ...draft, wake: draft.wake }, open);
+              return asks.offer(session, { ...draft, wake: draft.wake }, open, context);
             }
             const admission =
               input.handoff !== undefined

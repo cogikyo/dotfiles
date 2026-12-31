@@ -298,7 +298,8 @@ export function timers(
           ? jobProof
           : "session_park: give basis showing why all remaining approved work needs this exact result or agreed time. Continue anything independent. Load park.",
       );
-    if ("self" in admission) return { resume, offering: session.time.busy, check: { basis, wake } };
+    if ("self" in admission)
+      return { resume, offering: session.time.busy, self: admission.self, check: { basis, wake } };
     const { handoff } = admission;
     const accepted = await accept(ctx, receipts(store), session, { by, handoff });
     return { resume, accepted, check: { basis, wake, handoff } };

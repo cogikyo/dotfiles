@@ -7,7 +7,8 @@ import { isDeepStrictEqual } from "node:util";
 import { askedQuestion } from "../compact/guard.ts";
 import { checkpoint } from "../compact/park.ts";
 import { members } from "../done/state.ts";
-import { follows, protect, sequence } from "../mail/admission.ts";
+import { deciding as mailHeld, follows, protect, sequence } from "../mail/admission.ts";
+import { beforePark } from "../mail/consumer.ts";
 import { opened, place } from "../mail/store.ts";
 import { api as question, hasRunner, type Row } from "../question/rpc.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -148,7 +149,14 @@ function valid(session: Session) {
   );
 }
 
-type Review = { offering?: number; own?: Form.Info; accepted?: Handoff; resume?: boolean; check?: Prerequisite };
+type Review = {
+  offering?: number;
+  own?: Form.Info;
+  accepted?: Handoff;
+  resume?: boolean;
+  check?: Prerequisite;
+  self?: string;
+};
 
 const locations = `
   SELECT id, directory, workspace_id AS workspaceID FROM session_v2
@@ -241,7 +249,6 @@ async function held(ctx: Plugin.Context, file: string, session: Session, review:
     if (!steps.length || errors.length) return { blocker: "work", flow };
     if (check) checkStep(flow, steps, check);
   }
-  if (check) substantiate(file, sessionID, check, flow);
   return { flow };
 }
 
@@ -251,19 +258,23 @@ function deciding(file: string, session: Session) {
 }
 
 export async function available(ctx: Plugin.Context, file: string, session: Session, review: Review = {}) {
-  const { offering, accepted, resume, check } = review;
+  const { offering, accepted, resume, check, self } = review;
   if (!valid(session)) return false;
   if (check && deciding(file, session)) return false;
   if (resume && frozen(file, session)) return false;
   const sessionID = session.id;
   if (!(await quiet(ctx, file, session, review))) return false;
-  if ((await held(ctx, file, session, review)).blocker) return false;
+  const result = await held(ctx, file, session, review);
+  if (result.blocker) return false;
   if (accepted && opened(file, (db) => db.query(superseded).get(sessionID, accepted.seq, accepted.sent))) return false;
   const fresh = members(file, sessionID, offering);
-  return (
-    fresh.some((member) => member.id === sessionID && member.busy === (session.time.busy ?? null)) &&
-    !fresh.some(occupied)
-  );
+  if (!fresh.some((member) => member.id === sessionID && member.busy === (session.time.busy ?? null))) return false;
+  if (fresh.some(occupied)) return false;
+  if (check) {
+    if (self && check.wake.kind !== "wait") beforePark(file, sessionID, check.wake, { self });
+    substantiate(file, sessionID, check, result.flow);
+  }
+  return true;
 }
 
 export function proposals(
@@ -338,9 +349,14 @@ export function proposals(
       throw error;
     }
   };
-  const offer = async (session: Session, park: Park, open: ReturnType<typeof opener>, idle = false) => {
+  const offer = async (
+    session: Session,
+    park: Park,
+    open: ReturnType<typeof opener>,
+    idleOrTurn: true | { messageID: string },
+  ) => {
     const sessionID = session.id;
-    const self = sessionID === park.by && !idle;
+    const self = sessionID === park.by && idleOrTurn !== true;
     const busy = session.time.busy;
     if (!open || (self && (!busy || busy <= (session.time.idle ?? -1))))
       throw new Error("session_park: no active turn for review");
@@ -348,6 +364,7 @@ export function proposals(
       throw new Error("session_park: a Park decision is pending");
     if (!(await available(ctx, file, session, { offering: self ? busy : undefined, resume: park.resume })))
       throw new Error("session_park: leave active work, existing holds, open decisions and dismissals alone");
+    if (self && !mailHeld(file, sessionID)) beforePark(file, sessionID, park.wake, { self: idleOrTurn.messageID });
     if (park.wake.kind === "blocked") await blocker(ctx, file, sessionID, park.wake.on);
     if (deadline(park) <= Date.now()) throw new Error("session_park: propose a future wake time");
     const ask = { form: Form.ID.create(), park, by: park.by, at: park.at, version: 2 } as const;
