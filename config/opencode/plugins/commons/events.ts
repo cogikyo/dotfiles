@@ -10,9 +10,37 @@ import { Kind, line, Name, Repo, Scope, Space, text } from "./policy.ts";
 export const Tagline = line(160);
 export const Headline = line(160);
 export const Distinct = text(300);
-export const fields = { text: text(1000), source: text(300), sooner: Schema.optionalKey(text(200)) };
-export const draft = { text: text(1000), state: Schema.optionalKey(Schema.Literals(["done", "blocked"])) };
+export const Reason = text(200);
+export const notice = {
+  level: Schema.optionalKey(Schema.Literals(["important", "urgent"])),
+  why: Schema.optionalKey(Reason),
+};
+export const paired = Schema.makeFilter(
+  ({ level, why }: { level?: string; why?: string }) =>
+    !!level === !!why || "Give level and why together. Omit both for standard.",
+);
+export const fields = { text: text(1000), source: text(300), sooner: Schema.optionalKey(text(200)), ...notice };
 export const ID = Schema.String.check(Schema.isUUID(4));
+export const Seq = Schema.Int.check(Schema.isGreaterThan(0));
+export const PostID = Schema.Union([ID, Seq]);
+export const draft = {
+  text: text(1000),
+  state: Schema.optionalKey(Schema.Literals(["done", "blocked"])),
+  on: Schema.optionalKey(Seq),
+  to: Schema.optionalKey(Schema.Array(RootID).check(Schema.isBetweenLength(1, 5), Schema.isUnique())),
+  idea: Schema.optionalKey(Schema.Literal(true)),
+  ...notice,
+};
+export const Levels = Schema.Literals(["all", "important"]);
+export const What = Schema.String.check(Schema.isPattern(/^[a-z][a-z_]{0,23}$/u));
+export const reaction = { what: What, undo: Schema.optionalKey(Schema.Literal(true)) };
+export const Vote = Schema.Literals(["up", "down", "clear"]);
+export const subscription = {
+  reason: Reason,
+  levels: Levels,
+  bell: Schema.optionalKey(Schema.Literal(true)),
+  post: Schema.optionalKey(Seq),
+};
 export const Quotes = Schema.optionalKey(Schema.Array(Schema.String));
 export const Rank = Schema.optionalKey(Schema.Array(RootID).check(Schema.isBetweenLength(1, 3), Schema.isUnique()));
 
@@ -42,9 +70,12 @@ function events<R extends Schema.Struct.Fields>(scope: R) {
         until: Schema.Int,
         ...scope,
         minor: Schema.optionalKey(Schema.Boolean),
-      }),
+      }).check(paired),
     ),
-    event("post", Schema.Struct({ ...draft, id: Schema.optionalKey(ID) })),
+    event(
+      "post",
+      Schema.Struct({ ...draft, id: Schema.optionalKey(ID), reply: Schema.optionalKey(Seq) }).check(paired),
+    ),
     event("remove", Schema.Struct({ seq: Schema.Int })),
     event("keep", Schema.Struct({ to: RootID })),
     event(
@@ -53,6 +84,10 @@ function events<R extends Schema.Struct.Fields>(scope: R) {
     ),
     event("leave", Schema.Struct({ why: Schema.Literals(["self", "closed"]) })),
     event("close", Schema.Struct({ why: Schema.optionalKey(Schema.Literal("expired")) })),
+    event("subscribe", Schema.Struct(subscription)),
+    event("unsubscribe", Schema.Struct({ post: subscription.post, why: Schema.optionalKey(Schema.Literal("closed")) })),
+    event("react", Schema.Struct({ seq: Seq, ...reaction })),
+    event("vote", Schema.Struct({ post: Seq, vote: Vote })),
   ]);
 }
 
@@ -62,20 +97,25 @@ const Stored = events({
 });
 export const Event = events({ repos: Schema.Array(Repo) });
 export type Event = typeof Event.Type;
-export type Stored = typeof Stored.Type;
+export type Stored = typeof Stored.Type & { readonly unrated?: true };
 export type Note = Extract<Stored, { kind: "note" }>;
 export type Post = Extract<Stored, { kind: "post" }>;
-type Proposed = { [K in Stored["kind"]]: Omit<Extract<Stored, { kind: K }>, "seq"> }[Stored["kind"]];
+type Proposed = { [K in Stored["kind"]]: Omit<Extract<Stored, { kind: K }>, "seq" | "unrated"> }[Stored["kind"]];
 export const How = Schema.Literals(["board", "channel", "push"]);
 export type Look = { topic: string; session: string; at: number; how: typeof How.Type };
 
 const participant = `iif(kind='keep' AND json_valid(data), data ->> '$.to', session)`;
-const membership = `kind NOT IN ('close','remove')`;
+const joins = new Set<Stored["kind"]>(["open", "note", "post", "keep", "join"]);
+export const participates = (kind: Stored["kind"]) => kind === "leave" || joins.has(kind);
+const membership = `kind IN ('${[...joins, "leave"].join("','")}')`;
+const columns = `space TEXT NOT NULL, topic TEXT NOT NULL, at INTEGER NOT NULL,
+    kind TEXT NOT NULL, session TEXT NOT NULL, data JSON NOT NULL`;
 const schema = `
-  CREATE TABLE IF NOT EXISTS event(
-    seq INTEGER PRIMARY KEY AUTOINCREMENT, space TEXT NOT NULL, topic TEXT NOT NULL, at INTEGER NOT NULL,
-    kind TEXT NOT NULL, session TEXT NOT NULL, data JSON NOT NULL
-  );
+  CREATE TABLE IF NOT EXISTS event(seq INTEGER PRIMARY KEY AUTOINCREMENT, ${columns});
+  CREATE TABLE IF NOT EXISTS control(seq INTEGER PRIMARY KEY, ${columns});
+  CREATE VIEW IF NOT EXISTS journal AS SELECT * FROM event UNION ALL SELECT * FROM control;
+  CREATE INDEX IF NOT EXISTS by_control ON control(space,topic);
+  CREATE INDEX IF NOT EXISTS by_subscriber ON control(session,space,topic) WHERE kind='subscribe';
   CREATE INDEX IF NOT EXISTS by_topic ON event(space,topic);
   CREATE INDEX IF NOT EXISTS by_kind ON event(space,topic,kind);
   CREATE INDEX IF NOT EXISTS by_member ON event(${participant},space,topic) WHERE ${membership};
@@ -86,16 +126,43 @@ const schema = `
   CREATE INDEX IF NOT EXISTS by_look ON look(space,topic,at);
   CREATE TABLE IF NOT EXISTS recording(start INTEGER NOT NULL);
   INSERT INTO recording SELECT unixepoch('subsec')*1000 WHERE NOT EXISTS (SELECT 1 FROM recording);
+  CREATE TABLE IF NOT EXISTS pulse(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, space TEXT NOT NULL, topic TEXT NOT NULL, life INTEGER NOT NULL,
+    at INTEGER NOT NULL, act TEXT NOT NULL, session TEXT NOT NULL, peer TEXT, effect TEXT
+  );
+  CREATE INDEX IF NOT EXISTS by_effect ON pulse(life) WHERE effect IS NOT NULL;
 `;
 
 export const path = (file: string) => `${realpathSync(file)}.commons.db`;
 const written = new WeakSet<Database>();
 
+type Pulse = Pick<Stored, "space" | "topic" | "at" | "session"> & { life: number } & (
+    | { act: "post" | "comment" | "note" | "react" | "vote" | "subscribe" | "unsubscribe"; peer?: string }
+    | { act: "mail"; to: string }
+    | { act: "alert"; from: string; effect?: "woke" | "interrupted" }
+  );
+
+export function pulse(db: Database, row: Pulse) {
+  const { space, topic, life, at, act, session } = row;
+  const peer = act === "mail" ? row.to : act === "alert" ? row.from : row.peer;
+  const effect = act === "alert" ? row.effect : undefined;
+  const result = db
+    .query("INSERT INTO pulse(space,topic,life,at,act,session,peer,effect) VALUES(?,?,?,?,?,?,?,?)")
+    .run(space, topic, life, at, act, session, peer ?? null, effect ?? null);
+  written.add(db);
+  return Number(result.lastInsertRowid);
+}
+
 export function append(db: Database, row: Proposed) {
   const { space, topic, at, kind, session, data } = row;
+  const control = !participates(kind) && kind !== "close" && kind !== "remove";
+  const seq = control
+    ? db.query<{ seq: number }, []>("UPDATE sqlite_sequence SET seq=seq+1 WHERE name='event' RETURNING seq").get()!.seq
+    : null;
+  const table = control ? "control" : "event";
   const result = db
-    .query("INSERT INTO event(space,topic,at,kind,session,data) VALUES(?,?,?,?,?,?)")
-    .run(space, topic, at, kind, session, JSON.stringify(data));
+    .query(`INSERT INTO ${table}(seq,space,topic,at,kind,session,data) VALUES(?,?,?,?,?,?,?)`)
+    .run(seq, space, topic, at, kind, session, JSON.stringify(data));
   written.add(db);
   return Number(result.lastInsertRowid);
 }
@@ -118,26 +185,45 @@ export function parsed<T>(where: string, parse: () => T) {
   }
 }
 
-const named = "SELECT * FROM event WHERE space=? AND topic=? ORDER BY seq";
+const named = "WHERE space=? AND topic=? ORDER BY seq";
+const sources = {
+  journal: "journal",
+  members: "event",
+  writing: "(SELECT * FROM event UNION ALL SELECT * FROM control WHERE kind IN ('subscribe','unsubscribe'))",
+};
+const known = new Set<string>(Stored.members.map((entry) => entry.fields.kind.literal));
+const valid = Schema.is(Schema.Struct(notice).check(paired));
 const decode = Schema.decodeUnknownSync(Stored);
 type Row = Omit<Stored, "data"> & { data: string };
-const unpack = (row: Row) => parsed(`event ${row.seq}`, () => decode({ ...row, data: JSON.parse(row.data) }));
+function unpack(row: Row): Stored | undefined {
+  if (!known.has(row.kind)) return;
+  return parsed(`event ${row.seq}`, () => {
+    const data: Record<string, unknown> = JSON.parse(row.data);
+    if ((row.kind === "note" || row.kind === "post") && !valid(data)) {
+      const { level, why, ...rest } = data;
+      warn("event level", row.seq);
+      return { ...decode({ ...row, data: rest }), unrated: true as const };
+    }
+    return decode({ ...row, data });
+  });
+}
 
 export function read(db: Database, space: Space, topic: string) {
   return db
-    .query<Row, [string, string]>(named)
+    .query<Row, [string, string]>(`SELECT * FROM journal ${named}`)
     .all(space, topic)
     .flatMap((row) => unpack(row) ?? []);
 }
 
-export function active(db: Database, space: Space, topic?: string): Stored[] {
+export function active(db: Database, space: Space, topic?: string, source: keyof typeof sources = "journal"): Stored[] {
   if (topic === undefined)
     return db
       .query<{ topic: string }, [string]>("SELECT DISTINCT topic FROM event WHERE space=?")
       .all(space)
-      .flatMap((row) => active(db, space, row.topic));
+      .flatMap((row) => active(db, space, row.topic, source));
   const rows = [];
-  for (const row of db.query<Row, [string, string]>(`${named} DESC`).iterate(space, topic)) {
+  const query = db.query<Row, [string, string]>(`SELECT * FROM ${sources[source]} ${named} DESC`);
+  for (const row of query.iterate(space, topic)) {
     if (row.kind === "close") break;
     const entry = unpack(row);
     if (entry) rows.push(entry);
@@ -150,9 +236,9 @@ export function memberships(db: Database, id: string) {
     `SELECT DISTINCT space,topic FROM event WHERE ${participant}=? AND ${membership}`,
   );
   return topics.all(id).flatMap(({ space, topic }) => {
-    const rows = active(db, space, topic);
+    const rows = active(db, space, topic, "members");
     const last = rows.findLast(
-      (row) => row.kind !== "remove" && (row.kind === "keep" ? row.data.to : row.session) === id,
+      (row) => participates(row.kind) && (row.kind === "keep" ? row.data.to : row.session) === id,
     );
     return last && last.kind !== "leave" ? [{ space, topic, rows }] : [];
   });
@@ -171,7 +257,8 @@ const note = Schema.decodeUnknownSync(
 );
 const post = Schema.decodeUnknownSync(Schema.Struct({ ...stamp, topic: Name, id: ID, text: draft.text }));
 
-async function legacy(storage: Plugin.Context["storage"], space: Space) {
+type Storage = Pick<Plugin.Context["storage"], "get">;
+async function legacy(storage: Storage, space: Space) {
   const load = async <T>(key: string, check: (value: unknown) => T) => {
     const rows = await storage.get(key);
     if (rows === undefined) return [];
@@ -240,7 +327,7 @@ export function look(
   }
 }
 
-export function store(file: string, storage: Plugin.Context["storage"]) {
+export function store(file: string, storage: Storage) {
   let ready = false;
   async function prepare() {
     if (ready) return;
@@ -248,6 +335,8 @@ export function store(file: string, storage: Plugin.Context["storage"]) {
     const target = path(file);
     if (!existsSync(target)) closeSync(openSync(target, "a", 0o600));
     change(file, (db) => {
+      if (db.query("SELECT 1 FROM sqlite_schema WHERE name='by_member' AND instr(sql,?)=0").get(membership))
+        db.exec("DROP INDEX by_member");
       db.exec(schema);
       const seen = db.query(
         `SELECT 1 FROM event WHERE space=? AND topic=? AND kind=? AND session=? AND at=? AND data=?`,

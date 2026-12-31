@@ -6,7 +6,7 @@ import { screen } from "../sessions/inventory.ts";
 import { type Park, parked } from "../sessions/park.ts";
 import { prose } from "../sessions/park-detail.ts";
 import { type Assignment, recover } from "../sessions/roles.ts";
-import type { Note, Post, Stored } from "./events.ts";
+import { participates, type Note, type Post, type Stored } from "./events.ts";
 import { classify, type Kind, label, type Space } from "./policy.ts";
 
 export type Person = {
@@ -32,6 +32,7 @@ export function people(db: Database, events: readonly Stored[], extra: string[] 
   for (const event of events) {
     ids.add(event.session);
     if (event.kind === "keep") ids.add(event.data.to);
+    if (event.kind === "post" && event.data.to) for (const id of event.data.to) ids.add(id);
   }
   const { hidden, roots } = screen(db, ids);
   type Row = { id: string; title: string | null; directory: string; metadata: string | null };
@@ -59,6 +60,7 @@ export function people(db: Database, events: readonly Stored[], extra: string[] 
 
 export type Topic = {
   name: string;
+  life: number;
   kind: typeof Kind.Type;
   at: number;
   tagline?: string;
@@ -69,6 +71,13 @@ export type Topic = {
   members: Map<string, number>;
 };
 
+export const opening = (rows: readonly Stored[]) => rows.findLast((row) => row.kind === "open") ?? rows[0];
+
+export function tagged(to: Post["data"]["to"], visible: ReadonlyMap<string, Person>) {
+  const targets = to?.filter((id) => visible.has(id));
+  return targets?.length ? { to: targets } : {};
+}
+
 function activity(rows: Stored[], visible: Map<string, Person>) {
   const members = new Map<string, number>();
   const posts = new Map<number, Post>();
@@ -78,6 +87,7 @@ function activity(rows: Stored[], visible: Map<string, Person>) {
       posts.delete(row.data.seq);
       continue;
     }
+    if (!participates(row.kind)) continue;
     const id = row.kind === "keep" ? row.data.to : row.session;
     const person = visible.get(id);
     if (!person) continue;
@@ -91,18 +101,20 @@ function activity(rows: Stored[], visible: Map<string, Person>) {
 
 export function project(rows: Stored[], visible: Map<string, Person>): Topic | undefined {
   if (!rows.length) return;
-  const open = rows.findLast((row) => row.kind === "open");
+  const first = opening(rows);
+  const open = first.kind === "open" ? first : undefined;
   const note = rows.findLast((row) => row.kind === "note");
   const keep = rows.findLast((row) => row.kind === "keep");
   const keeper = visible.get(keep?.data.to ?? (open ?? note ?? rows[0]).session);
   if (!keeper || (note && !visible.has(note.session))) return;
   const participation = activity(rows, visible);
-  const opening = open && visible.has(open.session) ? open.data : undefined;
+  const details = open && visible.has(open.session) ? open.data : undefined;
   return {
     name: rows[0].topic,
-    kind: opening?.kind ?? (!note && participation.posts.length ? "channel" : "board"),
+    life: first.seq,
+    kind: details?.kind ?? (!note && participation.posts.length ? "channel" : "board"),
     at: note?.at ?? participation.posts[0]?.at ?? rows[0].at,
-    tagline: opening?.tagline,
+    tagline: details?.tagline,
     keeper,
     note,
     ...participation,

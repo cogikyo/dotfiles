@@ -5,7 +5,7 @@ import { RootID } from "../focus/rpc.ts";
 import { mailbox, opened } from "../mail/store.ts";
 import { Event, parsed, type Stored } from "./events.ts";
 import { label, Name, Space } from "./policy.ts";
-import { people, type Topic } from "./topics.ts";
+import { people, tagged, type Topic } from "./topics.ts";
 
 const Version = Schema.Struct({
   topic: Name,
@@ -149,7 +149,10 @@ export function timeline(file: string, space: Space, topic: string, events: Stor
     const rows: Entry[] = [];
     for (const event of events) {
       if (!visible.has(event.session) || (event.kind === "keep" && !visible.has(event.data.to))) continue;
-      rows.push(publish(event));
+      if (event.kind === "post" && event.data.to) {
+        const { to, ...data } = event.data;
+        rows.push(publish({ ...event, data: { ...data, ...tagged(to, visible) } }));
+      } else rows.push(publish(event));
     }
     for (const data of mail) {
       if (visible.has(data.from) && visible.has(data.to))

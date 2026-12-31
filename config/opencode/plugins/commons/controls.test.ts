@@ -1,0 +1,172 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import * as board from "./board.ts";
+import * as channel from "./channel.ts";
+import { active, append, change, inspect, memberships, store } from "./events.ts";
+import { snapshot } from "./snapshot.ts";
+import type { Access } from "./store.ts";
+
+const name = "release";
+const space = "personal";
+const signal = new AbortController().signal;
+let root: string;
+let host: Database;
+let keeper: Access;
+let peer: Access;
+let read: ReturnType<typeof snapshot>;
+
+beforeEach(async () => {
+  root = mkdtempSync("/tmp/opencode/commons-");
+  const file = `${root}/host.db`;
+  host = new Database(file);
+  host.exec(`
+    CREATE TABLE session_v2(id TEXT PRIMARY KEY,title,directory,parent_id,fork_session_id,time_archived,metadata,time_updated);
+    CREATE TABLE session_message(id,session_id,type,seq,time_created,data);
+  `);
+  for (const id of ["ses_keeper", "ses_peer", "ses_other"])
+    host.query("INSERT INTO session_v2(id,title,directory,time_updated) VALUES(?,?,?,0)").run(id, id, import.meta.dir);
+  const storage = store(file, { get: async () => undefined });
+  await storage.prepare();
+  keeper = { ...storage, author: "ses_keeper", space, signal };
+  peer = { ...keeper, author: "ses_peer" };
+  read = snapshot(file);
+});
+
+afterEach(() => {
+  host.close();
+  rmSync(root, { recursive: true });
+});
+
+function open() {
+  return change(keeper.file, (db) => {
+    const stamp = { topic: name, space, session: keeper.author, at: Date.now() } as const;
+    const life = append(db, { ...stamp, kind: "open", data: { kind: "board", tagline: "Ship dates" } });
+    const note = append(db, {
+      ...stamp,
+      kind: "note",
+      data: { headline: "Tomorrow", text: "Noon", source: "Calendar", until: stamp.at + 60_000, repos: [] },
+    });
+    return { life, note };
+  });
+}
+
+test("subscribing, reacting and changing a vote never join the author or mark a read", async () => {
+  const { note } = open();
+  const post = await channel.run(keeper, { post: { topic: name, text: "Earlier?", idea: true } });
+  const id = post.rows[0].id!;
+  await board.run(peer, { subscribe: { name, reason: "Scheduling", bell: true } });
+  await board.run(peer, { react: { name, note, what: "thanks" } });
+  await channel.run(peer, { vote: { topic: name, post: id, vote: "up" } });
+  await channel.run(peer, { vote: { topic: name, post: id, vote: "down" } });
+  expect(inspect(keeper.file, (db) => memberships(db, peer.author))).toEqual([]);
+  const [topic] = (await read(signal)).topics;
+  expect(topic.active).toEqual([keeper.author]);
+  expect(topic.looked.total).toBe(0);
+  expect(topic.posts[0]).toMatchObject({
+    on: note,
+    seen: [],
+    votes: { up: [], up_total: 0, down: [peer.author], down_total: 1 },
+  });
+  expect(topic.note?.reactions).toEqual([{ what: "thanks", total: 1, ids: [peer.author] }]);
+  expect(topic.subscribers?.total).toBe(1);
+  await channel.run(peer, { vote: { topic: name, post: id, vote: "clear" } });
+  expect((await read(signal)).topics[0].posts[0].votes?.down_total).toBe(0);
+});
+
+test("hidden targets disappear on a cached read without hiding the post or counting a stale subscriber", async () => {
+  open();
+  await board.run(peer, { subscribe: { name, reason: "Scheduling", levels: "important", bell: true } });
+  const sent = await channel.run(keeper, {
+    post: { topic: name, text: "Early", level: "urgent", why: "Ask ses_peer", to: [peer.author, "ses_other"] },
+  });
+  expect(sent.reach).toEqual(
+    expect.arrayContaining([
+      { session: peer.author, loudness: "interrupt" },
+      { session: "ses_other", loudness: "quiet" },
+    ]),
+  );
+  expect((await read(signal)).topics[0].subscribers?.people).toBe(1);
+  host.exec("UPDATE session_v2 SET title='[REFUSALS] Hidden' WHERE id='ses_peer'");
+  const next = await read(signal);
+  expect(JSON.stringify(next)).not.toContain(peer.author);
+  expect(next.topics[0].subscribers?.people).toBe(0);
+  expect(next.topics[0].posts[0]).toMatchObject({ why: "Ask [hidden]", to: ["ses_other"] });
+});
+
+test("only the current opening supplies subscriptions and activity, even with no open row", async () => {
+  const { life } = open();
+  await board.run(peer, { subscribe: { name, reason: "Scheduling" } });
+  expect((await read(signal)).topics[0].life).toBe(life);
+  await board.run(keeper, { clear: name });
+  const next = change(keeper.file, (db) =>
+    append(db, { topic: name, space, session: keeper.author, at: Date.now(), kind: "post", data: { text: "Again" } }),
+  );
+  await channel.run(keeper, { post: { topic: name, text: "Second" } });
+  const current = await read(signal);
+  expect(current.topics[0].life).toBe(next);
+  expect(current.topics[0].subscribers?.rows).toEqual([]);
+  expect(current.pulse?.rows.map((row) => row.life)).toEqual([next]);
+  expect(inspect(keeper.file, (db) => active(db, space, name))[0].seq).toBe(next);
+});
+
+test("extra detail trims oldest first, then disappears together without displacing posts or urgent rank", async () => {
+  const topic = "urgent";
+  const role = { root: keeper.author, scope: "Release", role: "coordinator" };
+  host.query("UPDATE session_v2 SET metadata=? WHERE id=?").run(JSON.stringify({ sessionRole: role }), keeper.author);
+  await board.run(keeper, {
+    post: {
+      name: topic,
+      kind: "channel",
+      tagline: "Order",
+      headline: "Review",
+      text: "First",
+      source: "Calendar",
+      until: Date.now() + 60_000,
+      rank: [peer.author],
+    },
+  });
+  const stamp = { space, topic, session: keeper.author, at: Date.now() } as const;
+  const reason = "📅".repeat(200);
+  const to = ["a", "b", "c", "d", "e"].map((letter) => `ses_${letter.repeat(60)}`);
+  for (const id of to)
+    host.query("INSERT INTO session_v2(id,directory,time_updated) VALUES(?,?,0)").run(id, import.meta.dir);
+  function posts(db: Database, count: number) {
+    let seq = 0;
+    for (let i = 0; i < count; i++) {
+      seq = append(db, {
+        ...stamp,
+        kind: "post",
+        data: { text: `Batch ${i}`, idea: true, why: reason, level: "important", to },
+      });
+    }
+    return seq;
+  }
+  change(keeper.file, (db) => {
+    const post = posts(db, 40);
+    for (let i = 0; i < 100; i++) {
+      const session = `ses_sub_${i}`;
+      host.query("INSERT INTO session_v2(id,directory,time_updated) VALUES(?,?,0)").run(session, import.meta.dir);
+      const who = { ...stamp, session, at: stamp.at + i };
+      append(db, { ...who, kind: "subscribe", data: { reason, levels: "all" } });
+      append(db, { ...who, kind: "react", data: { seq: post, what: "ready" } });
+      append(db, { ...who, kind: "vote", data: { post, vote: "up" } });
+    }
+  });
+  const trimmed = await read(signal);
+  const [card] = trimmed.topics;
+  expect(trimmed.pulse).toEqual({ rows: [], since: 1, through: 1 });
+  expect(card.posts[0].reactions).toEqual([{ what: "ready", total: 100, ids: [] }]);
+  expect(card.posts[0].votes).toMatchObject({ up_total: 100, up: [] });
+  expect(card.subscribers?.total).toBe(100);
+  expect(card.subscribers?.rows[0].id).toBe("ses_sub_99");
+  expect(trimmed.people.ses_sub_0).toBeUndefined();
+  expect(card.posts).toHaveLength(40);
+  change(keeper.file, (db) => posts(db, 60));
+  const full = await read(signal);
+  expect(full.pulse).toBeUndefined();
+  expect(full.topics[0].life).toBeUndefined();
+  expect(full.topics[0].posts[0].idea).toBeUndefined();
+  expect(full.topics[0].note?.rank).toEqual([peer.author]);
+  expect(full.topics[0].posts).toHaveLength(100);
+});

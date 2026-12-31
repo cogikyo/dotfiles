@@ -117,12 +117,13 @@ export async function write<T>(
   here: Access,
   run: (view: View, db: Database, host: Database) => T,
   extra: string[] = [],
+  topic?: string,
 ) {
   if (here.child) throw new Error("Scouts can only read topics. No child can write.");
   await here.prepare();
   here.signal.throwIfAborted();
   return change(here.file, (db) =>
-    opened(here.file, (host) => run(view(host, here, active(db, here.space), extra), db, host)),
+    opened(here.file, (host) => run(view(host, here, active(db, here.space, topic, "writing"), extra), db, host)),
   );
 }
 

@@ -6,7 +6,8 @@ import { attended } from "../guard/policy.ts";
 import { maintainer } from "../sessions/roles.ts";
 import { serial } from "../sessions/writes.ts";
 import { type Audience, counts, recording } from "./counts.ts";
-import { active, inspect, type Look, type Note, type Stored } from "./events.ts";
+import { active, inspect, type Look, type Note, participates, type Stored } from "./events.ts";
+import { extend, trim } from "./extras.ts";
 import { classify, display } from "./policy.ts";
 import { body, type Snapshot, type Topic as Card } from "./rpc.ts";
 import { recent } from "./store.ts";
@@ -222,7 +223,12 @@ async function build(source: Source, rows: Stored[], topic: Topic, cache: Cache)
     ({ from, to, automation, directory }) =>
       !automation && source.personal.has(directory) && visible.has(from) && visible.has(to),
   );
-  const events = rows.filter((row) => visible.has(row.session) && (row.kind !== "keep" || visible.has(row.data.to)));
+  const events = rows.filter(
+    (row) =>
+      (participates(row.kind) || row.kind === "remove") &&
+      visible.has(row.session) &&
+      (row.kind !== "keep" || visible.has(row.data.to)),
+  );
   const waiting = blocked(visible, topic, blocks).map(({ title, since, ...row }) => {
     return since === undefined ? row : { ...row, since: iso(since) };
   });
@@ -249,17 +255,26 @@ async function build(source: Source, rows: Stored[], topic: Topic, cache: Cache)
   return rank && result.note ? { ...result, note: { ...result.note, rank } } : result;
 }
 
-function publish(topics: Card[], visible: Visible) {
+function publish(topics: Card[], visible: Visible, pulse?: Snapshot["pulse"]) {
   const ids = new Set<string>();
+  const pattern = /\bses_[A-Za-z0-9_-]{1,60}(?![A-Za-z0-9_-])/gu;
   const screen = (text: string) =>
-    text.replace(/\bses_[A-Za-z0-9_-]{1,60}(?![A-Za-z0-9_-])/gu, (id) => {
+    text.replace(pattern, (id) => {
       if (!visible.has(id)) return "[hidden]";
       ids.add(id);
       return id;
     });
-  const safe = JSON.stringify(topics, (key, value) =>
-    typeof value === "string" && key !== "name" && key !== "label" ? screen(value) : value,
-  );
+  const safe = JSON.stringify({ topics, pulse }, (key, value) => {
+    if (typeof value !== "string" || ["name", "label", "topic", "what"].includes(key)) return value;
+    if (key === "reason" || key === "why") {
+      const text = value.replace(pattern, (id) => (visible.has(id) ? id : "[hidden]"));
+      const clipped = Array.from(text).slice(0, 200).join("");
+      if (clipped.length < text.length && /[A-Za-z0-9_-]/u.test(text[clipped.length]))
+        return screen(clipped.replace(/\bses_[A-Za-z0-9_-]*$/u, "…"));
+      return screen(clipped);
+    }
+    return screen(value);
+  });
   const names: Record<string, Snapshot["people"][string]> = {};
   for (const id of ids) {
     const { title, role, closed } = visible.get(id)!;
@@ -269,17 +284,33 @@ function publish(topics: Card[], visible: Visible) {
       ...(closed && { closed: true }),
     };
   }
-  return { people: names, topics: JSON.parse(safe) };
+  const result: Pick<Snapshot, "topics" | "pulse"> = JSON.parse(safe);
+  return { people: names, ...result };
 }
 
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const limit = 512 * 1024;
 
-function fit(cards: Card[], visible: Visible, stats: Pick<Snapshot, "days" | "last24h">, now: number): Snapshot {
+function fit(
+  cards: Card[],
+  visible: Visible,
+  stats: Pick<Snapshot, "days" | "last24h">,
+  options: { now: number; extend: () => ReturnType<typeof extend> },
+): Snapshot {
   const topics = cards.map((item) => ({ ...item, versions: [...item.versions], posts: [...item.posts] }));
   let payload = { space, ...publish(topics, visible), ...stats };
-  const at = iso(now);
-  let excess = bytes({ ...payload, at, rev: "0".repeat(64) }) - limit;
+  const at = iso(options.now);
+  const size = (data: typeof payload) => bytes({ ...data, at, rev: "0".repeat(64) });
+  const base = size(payload);
+  let excess = base - limit;
+  if (excess <= 0) {
+    const max = Math.min(limit, base + 98_304);
+    const extra = trim(options.extend(), (extended, pulse) => {
+      const candidate = { space, ...publish(extended, visible, pulse), ...stats };
+      if (Object.keys(candidate.people).length <= 2000 && size(candidate) <= max) return candidate;
+    });
+    if (extra) payload = extra;
+  }
   for (const kind of ["versions", "posts"] as const) {
     if (excess <= 0) break;
     const rows = topics
@@ -291,7 +322,7 @@ function fit(cards: Card[], visible: Visible, stats: Pick<Snapshot, "days" | "la
       excess -= bytes(removed) - 1;
       if (excess > 0 && i + 1 < rows.length) continue;
       payload = { space, ...publish(topics, visible), ...stats };
-      excess = bytes({ ...payload, at, rev: "0".repeat(64) }) - limit;
+      excess = size(payload) - limit;
       if (excess <= 0) break;
     }
   }
@@ -304,13 +335,14 @@ function fit(cards: Card[], visible: Visible, stats: Pick<Snapshot, "days" | "la
 const priority = (topic: Card) => (topic.waiting.length ? 2 : topic.recheck ? 1 : 0);
 
 async function load(file: string, cache: Map<string, Cache>, signal: AbortSignal) {
-  const heads = inspect(file, (db) =>
-    db
+  const { heads, through } = inspect(file, (db) => ({
+    through: db.query<{ id: number }, []>("SELECT coalesce(max(id),0) AS id FROM pulse").get()!.id,
+    heads: db
       .query<{ topic: string; seq: number }, []>(
-        "SELECT topic,max(seq) AS seq FROM event WHERE space='personal' GROUP BY topic HAVING kind<>'close' ORDER BY topic",
+        "SELECT topic,max(seq) AS seq FROM journal WHERE space='personal' GROUP BY topic HAVING kind<>'close' ORDER BY topic",
       )
       .all(),
-  );
+  }));
   const names = new Set(heads.map(({ topic }) => topic));
   for (const name of cache.keys()) if (!names.has(name)) cache.delete(name);
   const events = [];
@@ -319,13 +351,14 @@ async function load(file: string, cache: Map<string, Cache>, signal: AbortSignal
     if (entry?.seq !== seq) {
       signal.throwIfAborted();
       const rows = inspect(file, (db) => active(db, space, topic));
-      entry = { seq, rows, cursors: entry?.cursors ?? new Map() };
+      const cursors = entry && entry.rows[0]?.seq === rows[0]?.seq ? entry.cursors : new Map<string, Cursor>();
+      entry = { seq, rows, cursors };
       cache.set(topic, entry);
       await Bun.sleep(0);
     }
     events.push(...entry.rows);
   }
-  return events;
+  return { events, through };
 }
 
 export function snapshot(file: string) {
@@ -338,7 +371,7 @@ export function snapshot(file: string) {
     host.run("PRAGMA busy_timeout=0");
     const who = await audience(host, signal);
     const { visible } = who;
-    const all = await load(file, cache, signal);
+    const { events: all, through } = await load(file, cache, signal);
     const now = Date.now();
     const { rows } = recent(all, now);
     const readers = JSON.stringify([...visible.keys()]);
@@ -352,7 +385,10 @@ export function snapshot(file: string) {
       await Bun.sleep(0);
     }
     const sorted = cards.toSorted((a, b) => priority(b) - priority(a) || b.last.localeCompare(a.last));
-    return fit(sorted, visible, await tally(who, now, signal), now);
+    return fit(sorted, visible, await tally(who, now, signal), {
+      now,
+      extend: () => inspect(file, (db) => extend(db, sorted, { visible, events, now, through })),
+    });
   }
   return (signal: AbortSignal) => serial(lock, () => run(signal));
 }

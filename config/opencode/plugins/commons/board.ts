@@ -2,7 +2,28 @@ import { Schema } from "effect";
 import { RootID } from "../focus/rpc.ts";
 import { opened } from "../mail/store.ts";
 import { maintainer, standsBy } from "../sessions/roles.ts";
-import { append, checked, Distinct, fields, Headline, look, type Note, Quotes, Rank, Tagline } from "./events.ts";
+import * as channel from "./channel.ts";
+import { audit, effects, feedback, follow, mark, reach, Reach, recipients } from "./controls.ts";
+import {
+  append,
+  checked,
+  Distinct,
+  fields,
+  Headline,
+  inspect,
+  Levels,
+  look,
+  type Note,
+  paired,
+  PostID,
+  pulse,
+  Quotes,
+  Rank,
+  reaction,
+  Reason,
+  Seq,
+  Tagline,
+} from "./events.ts";
 import {
   classify,
   display,
@@ -18,6 +39,7 @@ import {
   similar,
   strict,
 } from "./policy.ts";
+import { Mix, Reactions, Subscribers } from "./rpc.ts";
 import {
   type Access,
   age,
@@ -44,8 +66,9 @@ const Draft = Schema.Struct({
   repos: Schema.optionalKey(Schema.Array(Repo).check(Schema.isBetweenLength(1, 6))),
   rank: Rank,
   minor: Schema.optionalKey(Schema.Boolean),
-});
+}).check(paired);
 type Draft = typeof Draft.Type;
+const following = { name: Name, post: Schema.optionalKey(PostID) };
 
 export const Input = strict(
   Schema.Struct({
@@ -54,14 +77,25 @@ export const Input = strict(
     history: Schema.optionalKey(Name),
     offset: Offset,
     post: Schema.optionalKey(Draft),
+    comment: Schema.optionalKey(Schema.Struct({ name: Name, ...channel.discussion }).check(paired)),
+    subscribe: Schema.optionalKey(
+      Schema.Struct({
+        ...following,
+        reason: Reason,
+        levels: Schema.optionalKey(Levels),
+        bell: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+    unsubscribe: Schema.optionalKey(Schema.Struct(following)),
+    react: Schema.optionalKey(Schema.Struct({ name: Name, note: Seq, ...reaction })),
     keep: Schema.optionalKey(Schema.Struct({ name: Name, to: RootID })),
     clear: Schema.optionalKey(Name),
   }).check(
     Schema.makeFilter(
       (value) =>
-        !(value.post || value.clear || value.keep) ||
+        Object.keys(value).every((key) => ["name", "push", "history", "offset"].includes(key)) ||
         Object.keys(value).length === 1 ||
-        "Pass post, keep or clear alone.",
+        "Pass a single action alone.",
     ),
     Schema.makeFilter(
       (value) => [value.name, value.push, value.history].filter(Boolean).length < 2 || "Read by name, push or history.",
@@ -79,6 +113,7 @@ const advisory = Schema.Struct({
   until: Schema.String,
   repos: Schema.Array(Repo),
   rank: Rank,
+  reactions: Reactions,
   state,
 });
 const memberFields = { id: RootID, title: Schema.NullOr(Schema.String) };
@@ -94,6 +129,8 @@ const summary = Schema.Struct({
   members: Schema.Int,
   blocked: Schema.Int,
   newPosts: Schema.Int,
+  subscribers: Schema.optionalKey(Subscribers),
+  levels: Schema.optionalKey(Mix),
   rank: Rank,
   note: Schema.optionalKey(Schema.Struct({ ...advisory.fields, seq: Schema.Int, quotes: Quotes })),
   followers: Schema.optionalKey(Schema.Array(Schema.Struct({ ...memberFields, heard: Schema.optionalKey(Heard) }))),
@@ -110,11 +147,15 @@ const summary = Schema.Struct({
 export const Output = Schema.Union([
   Schema.Struct({
     ...envelope,
+    reach: Reach,
     status: Schema.Literals([
       "posted",
       "posted with overlap",
       "cleared",
       "kept",
+      "subscribed",
+      "unsubscribed",
+      "reacted",
       "not found",
       "current advisories",
       none,
@@ -122,6 +163,7 @@ export const Output = Schema.Union([
     ]),
     rows: Schema.Array(advisory),
   }),
+  Schema.Struct({ ...envelope, ...channel.messages, status: Schema.Literal("commented") }),
   Schema.Struct({ ...envelope, status: Schema.Literals(["topics", "topic"]), rows: Schema.Array(summary) }),
   Schema.Struct({ ...envelope, status: Schema.Literal("history"), rows: Schema.Array(Entry) }),
 ]);
@@ -139,13 +181,11 @@ function expiry(until: Draft["until"], now: number) {
 }
 
 async function personal({ file, signal }: Access, ids: string[]) {
-  const visible = opened(file, (host) => people(host, [], ids));
-  await Promise.all(
-    [...visible].map(async ([id, person]) => {
-      if (person.closed || (await classify(person.directory, signal).catch(() => undefined)) !== "personal")
-        visible.delete(id);
-    }),
+  const visible = await recipients(
+    opened(file, (host) => people(host, [], ids)),
+    signal,
   );
+  for (const [id, person] of visible) if (person.space !== "personal") visible.delete(id);
   signal.throwIfAborted();
   return visible;
 }
@@ -166,7 +206,7 @@ function report(
   { topic: name, session: author, at, data }: Note,
   kind = topics.get(name)!.kind,
 ): typeof advisory.Type {
-  const { text, source, sooner, until, repos } = data;
+  const { text, source, sooner, until, repos, level, why } = data;
   return {
     name,
     ...display(name, kind),
@@ -174,6 +214,7 @@ function report(
     title: visible.get(author)!.title,
     text,
     source,
+    ...(level && { level, why }),
     ...(sooner && { sooner }),
     at: new Date(at).toISOString(),
     until: new Date(until).toISOString(),
@@ -221,7 +262,7 @@ async function post(here: Access, draft: Draft, repos: readonly (typeof Scope.Ty
   const { name, kind: requested, tagline, distinct, headline, until, repos: inputs, ...body } = draft;
   const ids = body.rank ? [session, ...body.rank] : [];
   const eligible = body.rank && (await personal(here, ids));
-  return write(
+  const sent = await write(
     here,
     (view, db) => {
       const { now: at } = view;
@@ -239,23 +280,26 @@ async function post(here: Access, draft: Draft, repos: readonly (typeof Scope.Ty
         throw new Error("Add headline to post. Also add tagline for a new topic or one missing its tagline.");
       const stamp = { space, topic: name, session, at };
       const data = { ...body, headline, until: expiry(until, at), repos };
+      let life = view.topics.get(name)?.life;
       if (!existing) {
         if (!tagline) throw new Error("Add tagline to post to say what this topic covers.");
         if (view.reusable.has(name)) append(db, { ...stamp, kind: "close", data: { why: "expired" } });
-        append(db, { ...stamp, kind: "open", data: { kind, tagline, ...(distinct && { distinct }) } });
+        life = append(db, { ...stamp, kind: "open", data: { kind, tagline, ...(distinct && { distinct }) } });
       } else if (tagline && tagline !== existing)
         throw new Error("This topic already has a tagline. Omit tagline when rewriting the note.");
       const added = { ...stamp, kind: "note" as const, data };
       const seq = append(db, added);
+      pulse(db, { ...stamp, life: life!, act: "note" });
       const others = matches(view, repos, session).filter((row) => row.name !== name);
       const { next, ...receipt } = page(space, others.length ? "posted with overlap" : "posted", [
         report({ ...view, rank: body.rank }, { ...added, seq }, kind),
         ...others,
       ]);
-      return receipt;
+      return { receipt, row: { ...added, seq }, events: existing ? view.events : [] };
     },
     ids,
   );
+  return { ...sent.receipt, ...(await reach(here, sent.row, sent.events)) };
 }
 
 async function transfer(here: Access, name: string, to?: string) {
@@ -292,6 +336,10 @@ async function transfer(here: Access, name: string, to?: string) {
 
 function details(here: Access, view: Reading, topic: Topic) {
   const { note } = topic;
+  const events = view.events.filter((row) => row.topic === topic.name && row.seq >= topic.life);
+  const marks = feedback(events, view.visible);
+  const alerts = inspect(here.file, (db) => effects(db, view.visible, { space: here.space, life: topic.life }));
+  const { levels, subscribers } = audit(events, view.visible, alerts);
   return opened(here.file, (host) => {
     host.run("BEGIN");
     const latest = heard(host, here.space, topic);
@@ -302,7 +350,11 @@ function details(here: Access, view: Reading, topic: Topic) {
     }
     return {
       followers,
-      ...(note && { note: { ...report(view, note), seq: note.seq, ...checked(host, here.space, note) } }),
+      levels,
+      subscribers: live(topic, view.now) ? subscribers : { total: 0, people: 0, rows: [] },
+      ...(note && {
+        note: { ...report(view, note), seq: note.seq, ...checked(host, here.space, note), ...marks(note.seq) },
+      }),
     };
   });
 }
@@ -334,6 +386,13 @@ async function list(here: Access, name?: string, offset?: number) {
       ...(name && { ...details(here, view, topic), waiting }),
     });
   }
+  const item = rows[0];
+  if (item?.subscribers?.rows.length) {
+    const { subscribers } = item;
+    const part = page(here.space, "topic", subscribers.rows, offset);
+    if (part.rows.length) look(here, "board", [item.name]);
+    return { ...part, rows: part.rows.length ? [{ ...item, subscribers: { ...subscribers, rows: part.rows } }] : [] };
+  }
   const result = page(here.space, name ? "topic" : "topics", rows, offset);
   if (name && result.rows.length) look(here, "board", [name]);
   return result;
@@ -341,6 +400,16 @@ async function list(here: Access, name?: string, offset?: number) {
 
 export async function run(here: Access, input: typeof Input.Type): Promise<typeof Output.Type> {
   const { space, signal } = here;
+  if (input.subscribe) return follow(here, input.subscribe);
+  if (input.unsubscribe) return follow(here, input.unsubscribe);
+  if (input.react) {
+    await mark(here, input.react);
+    return page(space, "reacted", []);
+  }
+  if (input.comment) {
+    const { name, ...body } = input.comment;
+    return { ...(await channel.post(here, { topic: name, ...body }, true)), status: "commented" };
+  }
   if (input.push) {
     try {
       const scope = await resolve(input.push, space, signal);
