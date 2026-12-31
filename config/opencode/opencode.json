@@ -492,6 +492,7 @@
       }
     },
     "agy": {
+      "settings": { "build": 2 },
       "models": {
         "gemini-4-neon": {
           "name": "Neon",
