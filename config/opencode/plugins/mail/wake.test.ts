@@ -420,6 +420,40 @@ for (const arrived of [false, true]) {
   });
 }
 
+test("urgent alerts interrupt twenty running subscribers ahead of the author's waiting important bells", async () => {
+  using world = await topics();
+  const { db, directory, consumer, post, publish, wakes } = world;
+  const ids = Array.from({ length: 20 }, (_, i) => `ses_${i}`);
+  change(world.box.host, (journal) => {
+    const data = { levels: "all", bell: true, reason: "Scheduling" } as const;
+    for (const session of ids) {
+      db.run("INSERT INTO session_v2(id,title,directory,time_created,time_busy,time_suspended) VALUES(?,?,?,1,2,2)", [
+        session,
+        session,
+        directory,
+      ]);
+      append(journal, { session, topic, space, at: Date.now(), kind: "subscribe", data });
+    }
+  });
+  const important = await post("important");
+  expect(important.reach?.filter(({ loudness }) => loudness === "wake")).toHaveLength(20);
+  await consumer.sweep();
+  const urgent = await post("urgent");
+  expect(urgent.reach?.filter(({ loudness }) => loudness === "interrupt")).toHaveLength(20);
+  const steps = ids.map<Parameters<Consumer["step"]>[0]>((sessionID) => ({ sessionID, first: false, messages: [] }));
+  const results = await Promise.all(steps.map((event) => consumer.step(event, { directory })));
+  for (const result of results) expect(result).toBeUndefined();
+  for (const { sessionID, messages } of steps) {
+    expect(messages).toHaveLength(1);
+    expect(messages[0].text).toContain("urgent:");
+    publish(`msg_${sessionID}`, messages[0], sessionID);
+  }
+  db.run("UPDATE session_v2 SET time_idle=3,time_suspended=NULL,idle_outcome='succeeded'");
+  await consumer.sweep();
+  expect(world.effects().filter(Boolean)).toEqual(ids.map(() => "interrupted"));
+  expect(wakes).toHaveLength(0);
+});
+
 test("only twenty subscribers can ring for one post; the rest still get quiet alerts", async () => {
   using world = await topics();
   const { db, directory, post, consumer, step, wakes } = world;

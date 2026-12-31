@@ -40,22 +40,23 @@ function depth(db: Database, { session, space, at }: Note | Post) {
     .get(session, space, at - limits.chain)!.depth;
 }
 
-type Bell = { space: Space; topic: string; author: string; session: string; rung: number };
+type Bell = { space: Space; topic: string; author: string; session: string; rung: number; queued: number };
 
 function budget(db: Database, now: number, stage: "post" | "deliver") {
   const recent = db
     .query<Bell, [number, number]>(
-      `SELECT space,topic,e.session AS author,a.session,rung FROM alert a JOIN event e ON e.seq=a.seq WHERE rung>?1
+      `SELECT space,topic,e.session AS author,a.session,rung,0 AS queued FROM alert a JOIN event e ON e.seq=a.seq WHERE rung>?1
        UNION ALL
-       SELECT space,topic,e.session,a.session,e.at FROM alert a JOIN event e ON e.seq=a.seq
+       SELECT space,topic,e.session,a.session,e.at,a.loudness='wake' FROM alert a JOIN event e ON e.seq=a.seq
        WHERE ?2 AND a.delivered IS NULL AND a.loudness<>'quiet' AND a.rung IS NULL AND e.at>?1`,
     )
     .all(now - limits.window, Number(stage === "post"));
-  return ({ space, topic, session: author }: Note | Post, session: string) => {
+  return ({ space, topic, session: author, data }: Note | Post, session: string) => {
     const receivers = new Set<string>();
     let sent = 0;
     let received = 0;
     for (const bell of recent) {
+      if (bell.queued && data.level === "urgent") continue;
       if (bell.session === session) received++;
       if (bell.rung <= now - limits.topic) continue;
       if (bell.author === author) sent++;
@@ -65,7 +66,7 @@ function budget(db: Database, now: number, stage: "post" | "deliver") {
     if (receivers.has(session)) return "Receiver's topic cooldown";
     if (receivers.size >= limits.receivers) return "Topic audience limit";
     if (sent >= limits.author) return "Author's bell limit";
-    recent.push({ space, topic, author, session, rung: now });
+    recent.push({ space, topic, author, session, rung: now, queued: 0 });
   };
 }
 
