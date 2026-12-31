@@ -23,6 +23,11 @@ export const Assignment = Schema.Union([
 ]);
 export type Assignment = typeof Assignment.Type;
 
+export const Roster = Schema.Struct({
+  pm: Schema.optionalKey(RootID),
+  maintainers: Schema.Array(RootID).check(Schema.isMaxLength(40), Schema.isUnique()),
+}).check(Schema.makeFilter(({ pm, maintainers }) => !pm || !maintainers.includes(pm) || "List each session once."));
+
 export const Named = Schema.Literals(["owner", "coordinator", "contributor"]);
 export const Term = Schema.Literals(["task", "ongoing"]);
 

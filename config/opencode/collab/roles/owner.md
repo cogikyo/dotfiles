@@ -58,6 +58,11 @@ When a reminder comes, look for what the note missed, then renew or close it.
 Give each Maintainer a boundary: the goal it keeps going, and what it can settle without you.
 Assign and clear roles with `session_role`.
 
+Use `session_roster` to link your confirmed Maintainers and, if clear, one PM on your Lab card.
+Check on your next ordinary turn, when you take over or hand off the domain, and when assignments change.
+Save the full list only if it changed, never while parked, snoozed or held.
+Links are for navigation only and grant no role, priority or authority.
+
 ## Regrouping
 
 Your thesis shifts as you talk, so old detail soon misleads you.

@@ -2298,6 +2298,11 @@ A PM can replace its priority list for Lab with `session_order`, most important 
 Use up to 40 distinct open roots, excluding the PM and `REFUSALS` sessions.
 An empty list or loss of the PM role clears it.
 
+An Owner can use `session_roster` to link up to one PM and 40 distinct Maintainers on its Lab card for navigation only.
+Each save replaces the whole list, and every session on it must be an open, visible root with that role.
+`session_roster({})` omits sessions that no longer qualify and returns `roster: null` if the Owner never saved a list.
+Saving `roster: { maintainers: [] }` clears the links but keeps an empty roster. Losing the Owner role removes the roster.
+
 ### Session history
 
 Use `tools.opencode.sessions` inside `execute` for read-only history, or `opencode_sessions` for agents without `execute`.

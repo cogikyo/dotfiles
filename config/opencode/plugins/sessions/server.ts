@@ -49,12 +49,13 @@ import {
   recover,
   RoleInput,
   roles,
+  Roster,
   sameRole,
   Term,
   unchanged,
 } from "./roles.ts";
 import { api, limits, type Change, type Limit, type Saved } from "./rpc.ts";
-import { requests } from "./request.ts";
+import { missing, requests } from "./request.ts";
 import { backoff, checks } from "./quiet.ts";
 import { readProviderStats } from "./stats.ts";
 import { projects } from "./snooze/server.ts";
@@ -273,6 +274,28 @@ const OrderInput = Schema.Struct({
 
 const OrderOutput = Schema.Struct({ sessions: Schema.Array(Schema.String) });
 
+const isRoster = Schema.is(Roster);
+
+async function visibleRoster(ctx: Plugin.Context, store: string, { pm, maintainers }: typeof Roster.Type) {
+  const ids = pm ? [pm, ...maintainers] : maintainers;
+  const targets = await Promise.all(
+    ids.map((sessionID) =>
+      ctx.session.get({ sessionID }).catch((error: unknown) => {
+        if (missing(error)) return undefined;
+        throw error;
+      }),
+    ),
+  );
+  const { roots } = inventory(store);
+  const valid = new Set<string>();
+  for (const target of targets) {
+    if (!target || !roots.has(target.id)) continue;
+    const role = active(target);
+    if (role && kind(role) === (target.id === pm ? "coordinator" : "ongoing")) valid.add(target.id);
+  }
+  return { ...(pm && valid.has(pm) && { pm }), maintainers: maintainers.filter((id) => valid.has(id)) };
+}
+
 const ParkInput = Schema.Struct({
   ask: Schema.optional(
     Schema.Literal(true).annotate({
@@ -443,7 +466,7 @@ export default Plugin.define({
       const { sessionID, current, next } = change;
       const session = await ctx.session.get({ sessionID });
       if (!eligible(session) || !unchanged(session, change)) return "stale";
-      const { sessionRole, sessionOrder, ...metadata } = session.metadata ?? {};
+      const { sessionRole, sessionOrder, sessionRoster, ...metadata } = session.metadata ?? {};
       if (under) metadata.origin = under;
       const write = async (title?: string) => {
         if (under) return ctx.rpc(focus).follow({ sessionID, under, ...(title !== undefined && { title }), metadata });
@@ -466,6 +489,8 @@ export default Plugin.define({
         metadata.sessionRole = next;
         if (sessionOrder !== undefined && current?.role === "coordinator" && next.role === "coordinator")
           metadata.sessionOrder = sessionOrder;
+        if (sessionRoster !== undefined && current?.role === "owner" && next.role === "owner")
+          metadata.sessionRoster = sessionRoster;
         const assigned = { ...session, metadata };
         const changed = newRole(assigned, current);
         if (changed) {
@@ -726,6 +751,39 @@ export default Plugin.define({
               output: { sessions },
               content: sessions.length ? `Saved the order of ${sessions.length} sessions` : "Cleared the order",
             };
+          }),
+      });
+      editor.add({
+        name: "session_roster",
+        description:
+          "Owners only: read your Lab card links with {} or replace them with one optional PM and up to 40 distinct Maintainers. Pass { roster: { maintainers: [] } } to clear. Navigation only.",
+        input: Schema.Struct({ roster: Schema.optional(Roster) }),
+        output: Schema.Struct({ roster: Schema.NullOr(Roster) }),
+        options: { namespace: "opencode", codemode: true },
+        execute: ({ roster }, context) =>
+          serial(context.sessionID, async () => {
+            const { sessionID } = context;
+            const caller = await ctx.session.get({ sessionID });
+            const checkOwner = (session: typeof caller) => {
+              if (automated(session, context) || active(session)?.role !== "owner")
+                throw new Error("session_roster: only a top-level Owner session can use the roster");
+            };
+            checkOwner(caller);
+            const links = roster ?? caller.metadata?.sessionRoster;
+            if (links === undefined) return { output: { roster: null }, content: '{"roster":null}' };
+            if (!isRoster(links)) throw new Error("session_roster: invalid roster");
+            if (roster && (roster.pm === sessionID || roster.maintainers.includes(sessionID)))
+              throw new Error("session_roster: leave out this session");
+            const visible = await visibleRoster(ctx, store, links);
+            if (roster) {
+              if (visible.pm !== roster.pm || visible.maintainers.length !== roster.maintainers.length)
+                throw new Error("session_roster: use open top-level sessions with the requested PM or Maintainer role");
+              const fresh = await ctx.session.get({ sessionID });
+              checkOwner(fresh);
+              await ctx.session.update({ sessionID, metadata: { ...fresh.metadata, sessionRoster: visible } });
+            }
+            const output = { roster: visible };
+            return { output, content: JSON.stringify(output) };
           }),
       });
       editor.add({
