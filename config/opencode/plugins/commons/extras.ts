@@ -17,16 +17,17 @@ function activity(
   window: { through: number; now: number },
 ) {
   const { through, now } = window;
-  const entries = db.query<Act, [number]>(
-    "SELECT id,space,topic,life,at,act,session,peer FROM pulse WHERE id<=? ORDER BY id DESC",
+  const entries = db.query<Act, [number, number]>(
+    "SELECT id,space,topic,life,at,act,session,peer FROM pulse WHERE id<=? AND id>? ORDER BY id DESC",
   );
-  let since = 0;
+  let since = db
+    .query<{ since: number }, [number, number]>(
+      "SELECT coalesce(min(id)-1,?1) AS since FROM pulse INDEXED BY by_time WHERE id<=?1 AND at>=?2",
+    )
+    .get(through, now - day)!.since;
   const rows: Entry[] = [];
-  for (const { space, at, peer, ...row } of entries.iterate(through)) {
-    if (at < now - day) {
-      since = row.id;
-      break;
-    }
+  for (const { space, at, peer, ...row } of entries.iterate(through, since)) {
+    if (at < now - day) continue;
     if (space !== "personal" || lives.get(row.topic) !== row.life || !visible.has(row.session)) continue;
     if (peer && !visible.has(peer)) continue;
     if (rows.length === 200) {

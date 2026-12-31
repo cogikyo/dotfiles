@@ -44,6 +44,7 @@ const schema = `
   CREATE INDEX IF NOT EXISTS attempts ON receipt(host,attempt) WHERE attempt IS NOT NULL;
   CREATE INDEX IF NOT EXISTS repeats ON receipt(host,repeat) WHERE repeat IS NOT NULL;
   CREATE TABLE IF NOT EXISTS audit(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,PRIMARY KEY(host,root));
+  CREATE TABLE IF NOT EXISTS topic_delivery(host TEXT NOT NULL,id TEXT NOT NULL,life INTEGER,PRIMARY KEY(host,id));
   CREATE TABLE IF NOT EXISTS roster(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,carried TEXT NOT NULL,PRIMARY KEY(host,root));
   CREATE INDEX IF NOT EXISTS pending_sender ON receipt(host,sender,recipient) WHERE status='pending';
   DROP INDEX IF EXISTS active;
@@ -109,6 +110,7 @@ const renewal = `
 
 export const requestOrigin = (sender: string, generation: string | number) => JSON.stringify([sender, generation]);
 const reminderOrigin = (note: number) => JSON.stringify(["commons", note]);
+const topicLetter = (mail: Mail) => mail.topicSpace && mail.topic && mail.from !== mail.to;
 export const requested = (row: Receipt) => row.route === "request" || row.route === "snooze";
 export const completion = (row: Receipt) => row.route === "completion" || row.route === "result";
 export const exact = (row: Receipt) => requested(row) || completion(row);
@@ -259,6 +261,7 @@ export class Receipts {
   readonly host: string;
   readonly db: Database;
   received?: (id: string, wake?: boolean) => void;
+  alert?: (id: string) => void;
   feedback?: (mail: Mail) => Promise<string | undefined>;
   private wal = false;
 
@@ -508,10 +511,11 @@ export class Receipts {
       const target = root(db, to);
       if (!located(target)) throw new Error("mail: target location unavailable");
       const here = context && "space" in context ? context : undefined;
+      let life: number | undefined;
       if (input.topic) {
         if (!here || here.directory !== caller.directory || here.to !== to || here.receiver !== target.directory)
           throw new Error("mail: check the topic from both sessions' current directories");
-        requireTopic(this.host, db, here.space, input.topic);
+        life = requireTopic(this.host, db, here.space, input.topic);
       }
       const draft: Omit<Mail, "level"> = {
         ...input,
@@ -550,6 +554,7 @@ export class Receipts {
         throw new Error("mail: request does not match this Park generation");
       this.capacity(db, to, route.route);
       this.insert({ key, address: input.to, directory: caller.directory }, mail, route);
+      if (life) this.db.run("INSERT INTO topic_delivery(host,id,life) VALUES(?,?,?)", [this.host, mail.id, life]);
       return { mail, fresh: true, park: shelved(to, target.metadata) ? parked(target.metadata) : undefined };
     });
     if (result instanceof Error) throw result;
@@ -806,6 +811,8 @@ export class Receipts {
       changed = true;
       if (mode !== "persist") continue;
       if (archive) row.bodyHash = bodyHash(row.mail.body);
+      if (row.status === "delivered" && topicLetter(row.mail))
+        this.db.run("INSERT OR IGNORE INTO topic_delivery(host,id) VALUES(?,?)", [this.host, row.mail.id]);
       this.db.run(
         `UPDATE receipt SET status=?,hostID=?,hostSeq=?,delivered=?,repeat=?,repeatID=?,unseen=?,late=?,claimant=NULL,started=NULL,
          mail=CASE WHEN ? THEN json_set(mail,'$.body','') ELSE mail END,bodyHash=? WHERE seq=?`,

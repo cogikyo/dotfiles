@@ -1,9 +1,16 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { Session } from "@opencode/schema/session";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import * as board from "../commons/board.ts";
+import * as channel from "../commons/channel.ts";
+import { append, change, inspect, memberships, store } from "../commons/events.ts";
+import { news } from "../commons/news.ts";
+import type { Access } from "../commons/store.ts";
 import { propose } from "../sessions/roles.ts";
+import { clearOfCards } from "./admission.ts";
 import { Consumer, type Host, register } from "./consumer.ts";
 import { connect, decisions } from "./host.ts";
 import { Receipts } from "./receipts.ts";
@@ -18,13 +25,14 @@ const schema = `
   CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT);
   CREATE TABLE session_part (session_id TEXT, message_id TEXT, ordinal INTEGER, type TEXT, data TEXT);
   CREATE TABLE session_inbox (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, payload TEXT, delivery TEXT,
-    wake_on_restart INTEGER, time_created INTEGER);
+    wake_on_restart INTEGER, time_created INTEGER, enqueued_seq INTEGER);
   CREATE TABLE event_sequence (aggregate_id TEXT, seq INTEGER);
   CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT);`;
 
-function fixture(target: string, metadata: object, guard?: (file: string) => Host["guard"]) {
-  const directory = mkdtempSync(path.join(tmpdir(), "mail-wake-"));
-  const file = path.join(directory, "host.db");
+function fixture(target: string, metadata: object, guard?: (file: string) => Host["guard"], location?: string) {
+  const root = mkdtempSync(path.join(tmpdir(), "mail-wake-"));
+  const directory = location ?? root;
+  const file = path.join(root, "host.db");
   const db = new Database(file);
   db.run(schema);
   for (const [id, saved] of [
@@ -37,10 +45,10 @@ function fixture(target: string, metadata: object, guard?: (file: string) => Hos
       [id, id, directory, JSON.stringify(saved)],
     );
   let seq = 0;
-  const publish = (id: string, item: object) =>
+  const publish = (id: string, item: object, recipient = target) =>
     db.run("INSERT INTO session_message VALUES (?, ?, 'synthetic', ?, ?, ?)", [
       id,
-      target,
+      recipient,
       ++seq,
       Date.now(),
       JSON.stringify(item),
@@ -50,20 +58,22 @@ function fixture(target: string, metadata: object, guard?: (file: string) => Hos
   const wakes: Parameters<Host["synthetic"]>[0][] = [];
   const consumer = new Consumer(box, {
     cold: () => false,
-    clearOfCards: () => true,
+    clearOfCards,
     guard: guard?.(file) ?? (() => "clear"),
     authorize: () => false,
     reserve: () => () => {},
     outcome: () => "in-flight",
     synthetic: async (wake) => {
       wakes.push(wake);
-      publish(wake.id, { text: wake.text, description: wake.description, metadata: wake.metadata });
+      publish(wake.id, { text: wake.text, description: wake.description, metadata: wake.metadata }, wake.sessionID);
     },
   });
-  const unregister = register(box, { directory }, { forms: async () => [], permissions: async () => [] });
+  const forms: { metadata: { kind: string } }[] = [];
+  const unregister = register(box, { directory }, { forms: async () => forms, permissions: async () => [] });
   return {
     directory,
     db,
+    forms,
     publish,
     box,
     wakes,
@@ -73,7 +83,7 @@ function fixture(target: string, metadata: object, guard?: (file: string) => Hos
       unregister();
       box.db.close();
       db.close();
-      rmSync(directory, { recursive: true });
+      rmSync(root, { recursive: true });
     },
   };
 }
@@ -130,7 +140,7 @@ test("waiting mail wakes an Owner whose resume:false park was cleared without wo
 test("a job notice left by a restart holds mail only while its own turn is due", async () => {
   using world = fixture(pm, {});
   world.db.run("UPDATE session_v2 SET doorbell = 1 WHERE id = ?", [pm]);
-  world.db.run("INSERT INTO session_inbox VALUES ('msg_job', ?, 'synthetic', ?, 'steer', 0, 1)", [
+  world.db.run("INSERT INTO session_inbox VALUES ('msg_job', ?, 'synthetic', ?, 'steer', 0, 1, 1)", [
     pm,
     JSON.stringify({ text: "Cancelled", metadata: { source: "shell", jobID: "sh_1", state: "cancelled" } }),
   ]);
@@ -188,4 +198,217 @@ test("an ordinary letter wakes an idle, unparked session when the model says it'
   } finally {
     await runtime.close();
   }
+});
+
+const topic = "release";
+const space = "personal";
+type Level = "important" | "urgent";
+
+async function topics() {
+  const world = fixture(pm, {}, undefined, import.meta.dir);
+  const { directory, box, consumer, publish } = world;
+  const storage = store(box.host, { get: async () => undefined });
+  await storage.prepare();
+  const author: Access = { ...storage, author: sender, space, signal: new AbortController().signal };
+  const peer = { ...author, author: pm };
+  const open = (name: string) => {
+    const stamp = { space, session: sender, topic: name, at: Date.now() } as const;
+    const data = { kind: "channel", tagline: name } as const;
+    return change(box.host, (db) => append(db, { ...stamp, kind: "open", data }));
+  };
+  open(topic);
+  const subscribe = (bell: boolean, name = topic) =>
+    board.run(peer, { subscribe: { name, bell, reason: "My deploy depends on this" } });
+  const post = (level?: Level, name = topic, to?: string[]) =>
+    channel.run(author, {
+      post: { topic: name, text: "Window moved", ...(level && { level, why: "Earlier cutoff" }), to },
+    });
+  const busy = (running: boolean) =>
+    world.db.run("UPDATE session_v2 SET time_busy=? WHERE id=?", [running ? 3 : 1, pm]);
+  const tell = news(box.host, directory, (_, error) => {
+    throw error;
+  });
+  const step = async (first: boolean, delivery = consumer) => {
+    busy(true);
+    const event: Parameters<typeof tell>[0] = { sessionID: Session.ID.make(pm), first, messages: [] };
+    expect(await delivery.step(event, { directory })).toBeUndefined();
+    await tell(event);
+    for (const message of event.messages) publish(`msg_${crypto.randomUUID()}`, message);
+    await delivery.signal(pm);
+    return event.messages;
+  };
+  const pulses = () =>
+    inspect(box.host, (db) =>
+      db
+        .query<{ act: string; effect: string | null; at: number }, []>(
+          "SELECT act,effect,at FROM pulse WHERE act IN ('alert','mail') ORDER BY id",
+        )
+        .all(),
+    );
+  return { ...world, peer, author, open, post, subscribe, busy, step, pulses };
+}
+
+for (const [bell, level, loudness] of [
+  [false, "urgent", "quiet"],
+  [true, undefined, "quiet"],
+  [true, "important", "wake"],
+  [true, "urgent", "interrupt"],
+] as const) {
+  for (const running of [false, true]) {
+    test(`Commons ${level ?? "standard"} with bell ${bell} on ${running ? "running" : "idle"}: ${loudness}`, async () => {
+      using world = await topics();
+      const { busy, post, subscribe, step, consumer, wakes, pulses } = world;
+      busy(running);
+      await subscribe(bell);
+      await post(level);
+      await consumer.sweep();
+      expect(wakes).toHaveLength(!running && loudness !== "quiet" ? 1 : 0);
+      const mid = running ? await step(false) : [];
+      expect(mid).toHaveLength(running && loudness === "interrupt" ? 1 : 0);
+      busy(false);
+      await consumer.sweep();
+      const woke = loudness !== "quiet" && !mid.length;
+      expect(wakes).toHaveLength(woke ? 1 : 0);
+      const messages = [...wakes, ...mid, ...(await step(true))];
+      expect(messages).toHaveLength(1);
+      expect(messages[0].metadata?.source).toBe("commons");
+      expect(messages[0].text).toContain("My deploy depends on this");
+      if (level) expect(messages[0].text).toContain("Earlier cutoff");
+      expect(pulses().map((row) => row.effect)).toEqual([woke ? "woke" : mid.length ? "interrupted" : null]);
+      expect(await step(true)).toHaveLength(0);
+    });
+  }
+}
+
+test("tagged posts share one quiet notice without joining or doubling member news", async () => {
+  using world = await topics();
+  const { box, post, peer, step, pulses } = world;
+  await post("urgent", topic, [pm]);
+  await post(undefined, topic, [pm]);
+  const group = await step(true);
+  expect(group).toHaveLength(1);
+  expect(group[0].text).toContain("tagged");
+  expect(pulses()).toHaveLength(2);
+  expect(inspect(box.host, (db) => memberships(db, pm))).toEqual([]);
+  await channel.run(peer, { join: topic });
+  await world.subscribe(false);
+  await post("urgent", topic, [pm]);
+  expect(await step(true)).toHaveLength(1);
+  expect(await step(true)).toHaveLength(0);
+  expect(pulses()).toHaveLength(3);
+});
+
+test("a Workflow card admits urgent topic mail but leaves bell alerts for the next turn", async () => {
+  using world = await topics();
+  const { forms, box, directory, wakes, consumer, step, pulses } = world;
+  forms.push({ metadata: { kind: "workflow" } });
+  await world.subscribe(true);
+  await world.post("urgent");
+  await consumer.sweep();
+  expect(wakes).toHaveLength(0);
+  box.post(
+    { sessionID: sender, messageID: "msg_1", id: "1" },
+    { to: pm, kind: "info", level: "urgent", topic, subject: "Ship", body: "Window moved." },
+    { directory, receiver: directory, to: pm, space },
+  );
+  await consumer.sweep();
+  expect(wakes.map((item) => item.metadata.source)).toEqual(["mail"]);
+  forms.pop();
+  await consumer.sweep();
+  expect(wakes).toHaveLength(1);
+  expect(await step(true)).toHaveLength(1);
+  await consumer.sweep();
+  const row = box.db.query<{ delivered: number }, []>("SELECT delivered FROM receipt").get()!;
+  expect(pulses()).toEqual([
+    { act: "mail", effect: null, at: row.delivered },
+    { act: "alert", effect: null, at: expect.any(Number) },
+  ]);
+});
+
+test("a burst rings once; topic and receiver limits turn further interrupts into one quiet group", async () => {
+  using world = await topics();
+  const { consumer, wakes, post, subscribe, step, pulses } = world;
+  await subscribe(true);
+  await post("urgent");
+  await post("important");
+  await consumer.sweep();
+  expect(wakes).toHaveLength(1);
+  await step(true);
+  await post("urgent");
+  expect(await step(false)).toHaveLength(0);
+  const interrupt = async (name: string) => {
+    world.open(name);
+    await subscribe(true, name);
+    await post("urgent", name);
+    expect(await step(false)).toHaveLength(name === "four" ? 0 : 1);
+  };
+  await interrupt("one");
+  await interrupt("two");
+  await interrupt("three");
+  await interrupt("four");
+  expect(await step(true)).toHaveLength(1);
+  expect(pulses()).toHaveLength(7);
+  expect(pulses().filter((row) => row.effect)).toHaveLength(4);
+});
+
+for (const arrived of [false, true]) {
+  test(`a crash after an alert claim cannot ring twice (transcript present: ${arrived})`, async () => {
+    using world = await topics();
+    const { box, consumer, publish, wakes, step, pulses } = world;
+    await world.subscribe(true);
+    await world.post("urgent");
+    const failing = new Consumer(box, {
+      ...consumer.host,
+      synthetic: async (wake) => {
+        wakes.push(wake);
+        if (arrived) publish(wake.id, wake);
+        throw new Error("connection lost");
+      },
+    });
+    expect(await failing.sweep().catch((error: unknown) => error)).toEqual(new Error("connection lost"));
+    expect(wakes).toHaveLength(1);
+    const next = new Consumer(box, consumer.host);
+    await next.sweep();
+    expect(wakes).toHaveLength(1);
+    expect(await step(true, next)).toHaveLength(arrived ? 0 : 1);
+    expect(pulses().map((row) => row.effect)).toEqual([arrived ? "woke" : null]);
+  });
+}
+
+test("only twenty subscribers can ring for one post; the rest still get quiet alerts", async () => {
+  using world = await topics();
+  const { db, directory, post, consumer, step, wakes } = world;
+  await world.subscribe(true);
+  change(world.box.host, (journal) => {
+    const data = { levels: "all", bell: true, reason: "Scheduling" } as const;
+    for (let i = 0; i < 20; i++) {
+      const session = `ses_${i}`;
+      db.run("INSERT INTO session_v2(id,title,directory,time_created) VALUES(?,?,?,1)", [session, session, directory]);
+      append(journal, { session, topic, space, at: Date.now(), kind: "subscribe", data });
+    }
+  });
+  const { reach } = await post("urgent");
+  expect(reach?.filter(({ loudness }) => loudness === "interrupt")).toHaveLength(20);
+  await consumer.sweep();
+  expect(new Set(wakes.map(({ sessionID }) => sessionID)).size).toBe(20);
+  expect(wakes.map(({ sessionID }) => sessionID)).not.toContain(pm);
+  expect(await step(true)).toHaveLength(1);
+  expect(world.pulses()).toHaveLength(21);
+});
+
+test("turning the bell off quiets a queued post; removing or leaving and rejoining cancels it", async () => {
+  using world = await topics();
+  const { peer, author, subscribe, post, step, consumer, wakes, pulses } = world;
+  await subscribe(true);
+  await post("urgent");
+  await board.run(peer, { unsubscribe: { name: topic } });
+  await subscribe(true);
+  const removed = await post("urgent");
+  await channel.run(author, { remove: removed.rows[0].seq });
+  await post("important");
+  await subscribe(false);
+  await consumer.sweep();
+  expect(wakes).toHaveLength(0);
+  expect(await step(true)).toHaveLength(1);
+  expect(pulses().map(({ effect }) => effect)).toEqual([null]);
 });

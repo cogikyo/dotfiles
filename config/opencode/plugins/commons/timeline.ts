@@ -53,7 +53,7 @@ export type Entry = typeof Entry.Type;
 
 const metadata = `iif(json_valid(m.data),m.data -> '$.metadata',NULL) AS metadata`;
 const messages = `FROM session_message m WHERE m.session_id=? AND m.type='synthetic' AND instr(m.data,'"commons"')
-  AND (NOT json_valid(m.data) OR m.data ->> '$.metadata.source'='commons')`;
+  AND (NOT json_valid(m.data) OR (m.data ->> '$.metadata.source'='commons' AND m.data ->> '$.metadata.form' IS NOT 'alert'))`;
 const handed = `SELECT m.id,m.time_created AS at,${metadata},
   (SELECT a.data ->> '$.time.completed' FROM session_message a
    WHERE a.session_id=m.session_id AND a.type='assistant' AND a.seq>m.seq

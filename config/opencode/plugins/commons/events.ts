@@ -131,6 +131,16 @@ const schema = `
     at INTEGER NOT NULL, act TEXT NOT NULL, session TEXT NOT NULL, peer TEXT, effect TEXT
   );
   CREATE INDEX IF NOT EXISTS by_effect ON pulse(life) WHERE effect IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS by_time ON pulse(at);
+  CREATE TABLE IF NOT EXISTS alert(
+    session TEXT NOT NULL, seq INTEGER NOT NULL, life INTEGER NOT NULL, loudness TEXT NOT NULL,
+    attempt TEXT, floor INTEGER, claimant INTEGER, started TEXT, digest TEXT, effect TEXT, rung INTEGER,
+    delivered INTEGER, PRIMARY KEY(session,seq)
+  );
+  CREATE INDEX IF NOT EXISTS ringing ON alert(session) WHERE delivered IS NULL AND (loudness<>'quiet' OR attempt IS NOT NULL);
+  CREATE INDEX IF NOT EXISTS waiting ON alert(session,seq) WHERE delivered IS NULL;
+  CREATE INDEX IF NOT EXISTS bells ON alert(session,rung) WHERE rung IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS mailed(id TEXT PRIMARY KEY);
 `;
 
 export const path = (file: string) => `${realpathSync(file)}.commons.db`;

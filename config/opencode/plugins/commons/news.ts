@@ -8,7 +8,7 @@ import { digestLimit, last, type Notice, type Version } from "./timeline.ts";
 import { live, people, type Person, project, type Topic } from "./topics.ts";
 
 type Cache = { marks?: Map<string, Version>; checked?: number; first?: number };
-type Audience = { id: string; marks: Map<string, Version>; visible: Map<string, Person> };
+type Audience = { id: string; marks: Map<string, Version>; visible: Map<string, Person>; alerts: Set<number> };
 type Item = NonNullable<ReturnType<typeof updates>>;
 const title = (person: Person) => person.title?.replace(/\s+/gu, " ").trim() || person.id;
 
@@ -69,15 +69,31 @@ function cursor({ name, note, posts, members }: Topic, join: number): Version {
   return { topic: name, join, note: note?.seq ?? 0, post: posts[0]?.seq ?? 0, member: Math.max(...members.values()) };
 }
 
-function updates({ id, marks, visible }: Audience, topic: Topic, events: Stored[]) {
+function uncovered(topic: Topic, alerts: Set<number>) {
+  const ordinary = (row: Stored) => !alerts.has(row.seq);
+  const note = topic.note && ordinary(topic.note) ? topic.note : undefined;
+  return { ...topic, note, posts: topic.posts.filter(ordinary) };
+}
+
+function updates({ id, marks, visible, alerts }: Audience, topic: Topic, events: Stored[]) {
   const join = topic.members.get(id);
   if (!join) return;
   const previous = marks.get(topic.name);
   const entering = previous?.join !== join;
   const before = entering ? { note: join, post: join, member: join } : previous;
-  const fresh = entering && topic.note?.session !== id && invited(events.find((row) => row.seq === join)!);
-  const rewrite = rewritten(topic.note, id, before.note, events);
-  const posts = topic.posts.filter((row) => row.seq > before.post && row.session !== id);
+  const remaining = uncovered(topic, alerts);
+  const fresh =
+    entering &&
+    remaining.note === topic.note &&
+    topic.note?.session !== id &&
+    invited(events.find((row) => row.seq === join)!);
+  const rewrite = rewritten(
+    remaining.note,
+    id,
+    before.note,
+    events.filter((row) => !alerts.has(row.seq)),
+  );
+  const posts = remaining.posts.filter((row) => row.seq > before.post && row.session !== id);
   if (!fresh && !rewrite && !posts.length) return;
   const joined = [...topic.members].flatMap(([member, at]) =>
     member !== id && at > before.member ? [title(visible.get(member)!)] : [],
@@ -85,8 +101,8 @@ function updates({ id, marks, visible }: Audience, topic: Topic, events: Stored[
   const latest = rewrite ?? posts[0];
   const from = title(latest ? visible.get(latest.session)! : topic.keeper);
   return {
-    topic,
-    version: cursor(topic, join),
+    topic: remaining,
+    version: cursor(remaining, join),
     fresh,
     rewrite: !!rewrite,
     posts: posts.length,
@@ -100,7 +116,12 @@ function add(
   event: SessionStep,
   space: Space,
   marks: Map<string, Version>,
-  { host, groups, visible }: { host: Database; groups: Stored[][]; visible: Map<string, Person> },
+  {
+    host,
+    groups,
+    visible,
+    alerts,
+  }: { host: Database; groups: Stored[][]; visible: Map<string, Person>; alerts: Set<number> },
 ) {
   const session = event.sessionID;
   const changed: Item[] = [];
@@ -115,7 +136,7 @@ function add(
   for (const group of groups) {
     const topic = project(group, visible);
     if (!topic || !live(topic, Date.now())) continue;
-    const item = updates({ id: session, marks, visible }, topic, group);
+    const item = updates({ id: session, marks, visible, alerts }, topic, group);
     if (item?.fresh) send([item], "note");
     else if (item) changed.push(item);
   }
@@ -133,13 +154,20 @@ export function news(file: string, directory: string, fail: Fail) {
   return async (event: SessionStep) => {
     try {
       const id = event.sessionID;
-      if (id.startsWith("ses_aut_") || event.messages.some((row) => row.metadata?.source === "commons")) return;
+      if (
+        id.startsWith("ses_aut_") ||
+        event.messages.some((row) => row.metadata?.source === "commons" && row.metadata.form !== "alert")
+      )
+        return;
       const cache = sessions.getOrInsert(id, {});
       const pending = inspect(file, (db) => {
         const through = db.query<{ seq: number }, []>("SELECT max(seq) AS seq FROM event").get()?.seq;
         if (!through || (event.first ? cache.first : cache.checked) === through) return;
         const topics = memberships(db, id);
-        if (topics.length) return { through, topics };
+        if (topics.length) {
+          const rows = db.query<{ seq: number }, [string]>("SELECT seq FROM alert WHERE session=?").all(id);
+          return { through, topics, alerts: new Set(rows.map(({ seq }) => seq)) };
+        }
         cache.first = cache.checked = through;
       });
       if (!pending) return;
@@ -160,7 +188,12 @@ export function news(file: string, directory: string, fail: Fail) {
           const visible = people(host, groups.flat(), [id]);
           const session = visible.get(id);
           if (!session || session.closed || session.directory !== directory) return;
-          return add(event, space, (cache.marks ??= last(host, id, space)), { host, groups, visible });
+          return add(event, space, (cache.marks ??= last(host, id, space)), {
+            host,
+            groups,
+            visible,
+            alerts: pending.alerts,
+          });
         });
       cache.checked = pending.through;
       if (!delayed) cache.first = pending.through;

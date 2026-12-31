@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { opened } from "../mail/store.ts";
-import { feedback, findPost, mark, noteVersion, Reach, reach, storedPost, tags } from "./controls.ts";
+import { prepare } from "./alerts.ts";
+import { feedback, findPost, mark, noteVersion, Reach, storedPost } from "./controls.ts";
 import {
   append,
   checked,
@@ -98,19 +99,14 @@ function parent(view: View, topic: Topic, { reply, on }: typeof create.Type): Pi
 export async function post(here: Access, input: typeof create.Type, board = false) {
   const { space, author: session } = here;
   const { topic, on, reply, ...body } = input;
-  const targets = body.to && (await tags(here, body.to));
-  const sent = await write(
+  const notify = await prepare(here, topic, body.to);
+  return write(
     here,
     (view, db, host) => {
-      const { now: at, events } = view;
+      const { now: at } = view;
       const found = view.topics.get(topic);
       if (!found || !live(found, at) || (board && (found.kind !== "board" || !found.note)))
         throw new Error("No open topic of that kind.");
-      for (const [id, recipient] of targets ?? []) {
-        const person = view.visible.get(id);
-        if (!person || person.closed || recipient.directory !== person.directory)
-          throw new Error("Tag target unavailable.");
-      }
       const stamp = { space, session, topic, at };
       const data: Post["data"] = { ...body, ...parent(view, found, input) };
       if (!found.members.has(session)) append(db, { ...stamp, kind: "join", data: { why: "post" } });
@@ -118,12 +114,11 @@ export async function post(here: Access, input: typeof create.Type, board = fals
       const row = { ...added, seq: append(db, added) };
       pulse(db, { ...stamp, life: found.life, act: data.on ? "comment" : "post" });
       const receipt = page(space, "posted", [{ ...show(view, row), ...checked(host, space, row) }]);
-      return { row, events, receipt };
+      return { ...receipt, ...notify(view, db, row, found.life) };
     },
     [...(body.to ?? [])],
     topic,
   );
-  return { ...sent.receipt, ...(await reach(here, sent.row, sent.events)) };
 }
 
 function change(here: Access, { remove, join, leave }: typeof Input.Type) {

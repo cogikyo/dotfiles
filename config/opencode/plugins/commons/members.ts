@@ -1,10 +1,11 @@
 import type { Plugin } from "@opencode/plugin";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import type { Database } from "bun:sqlite";
+import type { Receipts } from "../mail/receipts.ts";
 import { opened } from "../mail/store.ts";
 import { tag } from "../sessions/tags.ts";
 import { subscriptions } from "./controls.ts";
-import { active, append, change, inspect, memberships, pulse, type Store, type Stored } from "./events.ts";
+import { active, append, change, inspect, memberships, pulse, read, type Store, type Stored } from "./events.ts";
 import { classify, type Space } from "./policy.ts";
 import { live, opening, people, project } from "./topics.ts";
 
@@ -26,10 +27,42 @@ function requireOpen(file: string, host: Database, address: Address, tool: "mail
   }
   if (!found || !live(found, Date.now()))
     throw new Error(`${tool}: "${address.topic}" isn't open in this space. Check board({}) or omit topic.`);
+  return found.life;
 }
 
 export function requireTopic(file: string, host: Database, space: Space, name: string) {
-  requireOpen(file, host, { space, topic: name }, "mail");
+  return requireOpen(file, host, { space, topic: name }, "mail");
+}
+
+function previous(db: Database, { space, topic }: Address, sent: number) {
+  const history = read(db, space, topic).filter((row) => row.at <= sent);
+  const rows = history.slice(history.findLastIndex(({ kind }) => kind === "close") + 1);
+  return rows.length ? opening(rows).seq : undefined;
+}
+
+export function delivered(box: Receipts) {
+  type Letter = Address & { id: string; session: string; to: string; at: number; sent: number; life: number | null };
+  const letters = box.db
+    .query<Letter, [string]>(
+      `SELECT r.id,r.sender AS session,r.recipient AS "to",r.delivered AS at,t.life,
+      r.mail ->> '$.topicSpace' AS space,r.mail ->> '$.topic' AS topic,r.mail ->> '$.sent' AS sent
+      FROM topic_delivery t CROSS JOIN receipt r ON r.host=t.host AND r.id=t.id
+      WHERE t.host=? AND r.status='delivered' ORDER BY r.delivered`,
+    )
+    .all(box.host);
+  if (!letters.length) return;
+  change(box.host, (db) => {
+    const record = db.query("INSERT OR IGNORE INTO mailed(id) VALUES(?)");
+    for (const { id, sent, ...row } of letters) {
+      if (!record.run(id).changes) continue;
+      const life = row.life ?? previous(db, row, sent);
+      if (life) pulse(db, { ...row, life, act: "mail" });
+    }
+  });
+  box.db.run("DELETE FROM topic_delivery WHERE host=? AND id IN (SELECT value FROM json_each(?))", [
+    box.host,
+    JSON.stringify(letters.map(({ id }) => id)),
+  ]);
 }
 
 async function parkSpace(file: string, id: string, caller: string, signal: AbortSignal) {

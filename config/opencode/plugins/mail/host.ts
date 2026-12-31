@@ -144,7 +144,11 @@ async function watch(ctx: Plugin.Context, box: Receipts, observer: Observer) {
   const { signal } = observer;
   for await (const item of ctx.event.subscribe({ types: [...types], signal })) {
     if (signal.aborted) return;
-    if (item.type === "session.synthetic" && !["mail", "mail-repeat"].includes(String(item.data.metadata?.source)))
+    if (
+      item.type === "session.synthetic" &&
+      !["mail", "mail-repeat"].includes(String(item.data.metadata?.source)) &&
+      !(item.data.metadata?.source === "commons" && item.data.metadata.form === "alert")
+    )
       continue;
     const { location } = item;
     if (
@@ -235,6 +239,7 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
     weigh();
   }
   box.received = received;
+  box.alert = reconsider;
   if (guards) box.feedback = (mail) => track("receipt", consumer.feedback(mail));
   const release = guards?.released((id) => {
     if (!signal.aborted && current(box.host) === box) reconsider(id);
@@ -269,6 +274,7 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
   tick();
   const close = async () => {
     controller.abort();
+    box.alert = undefined;
     box.feedback = undefined;
     clearInterval(timer);
     release?.();

@@ -1,4 +1,7 @@
 import type { Database } from "bun:sqlite";
+import * as alerts from "../commons/alerts.ts";
+import { delivered } from "../commons/members.ts";
+import { classify } from "../commons/policy.ts";
 import { screen } from "../sessions/inventory.ts";
 import { activity } from "../sessions/query.ts";
 import { graph, serial } from "../sessions/writes.ts";
@@ -6,7 +9,7 @@ import { halted, holds } from "../sessions/hold.ts";
 import type { Wake as ParkWake } from "../sessions/park.ts";
 import { leads } from "../sessions/roles.ts";
 import { passiveResult } from "../sessions/snooze/proof.ts";
-import { deciding, openDecision, type clearOfCards } from "./admission.ts";
+import { alertHeld, deciding, openDecision, type clearOfCards } from "./admission.ts";
 import { control } from "./control.ts";
 import { levels, type Mail, routine } from "./mail.ts";
 import { exact, located, type Outcome, type Receipt, type Receipts, type Recovery, root, urgent } from "./receipts.ts";
@@ -25,13 +28,13 @@ type Desk = {
 type Target = { sessionID: string; location: Location };
 type Admission = Target & { receipt: string; route: Receipt["route"]; generation: number | null; urgent: boolean };
 type Guard = "clear" | "review" | "registering" | "open" | "settling" | "grant" | "terminal" | "unknown";
-type Wake = Message & { sessionID: string; id: string; delivery: "queue" | "steer"; resume: true };
+type Wake = (Message | alerts.Notice) & { sessionID: string; id: string; delivery: "queue" | "steer"; resume: true };
 export type Host = {
   cold(target: Target): Promise<boolean> | boolean | undefined;
   clearOfCards: typeof clearOfCards;
   guard(target: Target, owned: boolean): Guard;
   authorize(input: Admission, db: Database, row: Receipt): boolean | undefined;
-  reserve(input: Admission): (() => void) | undefined;
+  reserve(input: Admission | (Target & { route: "alert"; urgent: false })): (() => void) | undefined;
   synthetic(wake: Wake): Promise<unknown>;
   outcome: Outcome;
   publishing?(root: string, through: number, messages: Message[]): void;
@@ -207,6 +210,7 @@ const projection = `
     time_suspended IS NOT NULL AS claimed,
     iif(metadata ->> '$.parkWake.by' = s.id, metadata ->> '$.parkWake.at', NULL) AS owed,
     time_idle IS NULL AND time_busy IS NULL OR idle_outcome = 'succeeded' AS settled,
+    time_idle IS NULL AND idle_outcome IS NULL OR idle_outcome = 'succeeded' AS successful,
     coalesce((SELECT max(seq) FROM session_message WHERE session_id=?1),-1) AS floor,
     coalesce((SELECT seq FROM event_sequence WHERE aggregate_id=?1),-1) AS through,
     coalesce((SELECT max(seq) FROM session_message WHERE session_id=?1 AND type='assistant'),-1) AS assistant,
@@ -225,6 +229,7 @@ type State = Location & {
   claimed: number;
   owed: number | null;
   settled: number | null;
+  successful: number | null;
   floor: number;
   through: number;
   assistant: number;
@@ -232,6 +237,7 @@ type State = Location & {
 };
 
 const releasing = ({ owed }: State) => owed !== null && Date.now() - owed < 60_000;
+const startsTurn = (here: State, event?: Step) => !!event?.first || (!!here.replied && !!(here.user || here.notes));
 
 const failedIdle = `
   SELECT id, time_created AS at FROM session_message WHERE session_id=?1
@@ -529,9 +535,11 @@ export class Consumer implements Gate {
     return serial(name, async () => {
       const review = reviewing.get(name);
       reviewing.delete(name);
-      if (!this.box.ready(event.sessionID)) return;
-      if (this.box.recover(event.sessionID, this.host.outcome, true)) this.host.changed?.();
-      await this.drain({ sessionID: event.sessionID, location }, event, review);
+      if (this.box.ready(event.sessionID)) {
+        if (this.box.recover(event.sessionID, this.host.outcome, true)) this.host.changed?.();
+        await this.drain({ sessionID: event.sessionID, location }, event, review);
+      }
+      await this.alerts({ sessionID: event.sessionID, location }, event);
     }).catch((error: unknown) => ({ error }));
   }
 
@@ -553,6 +561,8 @@ export class Consumer implements Gate {
       if (this.box.recover(sessionID, this.host.outcome, false, recovery)) this.host.changed?.();
       const location = this.box.wakes(sessionID) && place(sessionID, this.box.host);
       if (location) await this.drain({ sessionID, location });
+      delivered(this.box);
+      await this.alerts({ sessionID });
       for (const event of events) {
         signals.add(event);
         if (signals.size > 1024) signals.delete(signals.values().next().value!);
@@ -566,8 +576,100 @@ export class Consumer implements Gate {
     const { roots, after } = this.box.targets(this.after);
     this.after = after;
     const results = await Promise.allSettled(roots.map((id) => this.signal(id, undefined, "sweep")));
+    const others = alerts.targets(this.box.host).filter((id) => !roots.includes(id));
+    results.push(...(await Promise.allSettled(others.map((id) => this.signal(id, undefined, "sweep")))));
+    delivered(this.box);
     const failure = results.find((result) => result.status === "rejected");
     if (failure) throw failure.reason;
+  }
+
+  private alertBoundary(db: Database, target: Target, busy: boolean) {
+    const { box, host } = this;
+    const { sessionID, location } = target;
+    const here = boundary(db, sessionID, busy);
+    if (!here || !here.successful || key(box, here) !== key(box, location)) return;
+    if (here.claimed || releasing(here) || here.user || here.other) return;
+    if (alertHeld(db, box.host, sessionID, JSON.parse(here.metadata ?? "{}"))) return;
+    if (host.guard(target, true) !== "clear" || !host.clearOfCards(db, sessionID, "tree")) return;
+    if (!screen(db, [sessionID]).roots.has(sessionID)) return;
+    return here;
+  }
+
+  private async alertDesk(target: Target, busy: boolean, step: boolean, interrupt: boolean) {
+    const { box, host } = this;
+    const { sessionID, location } = target;
+    if (!box.snapshot((db) => this.alertBoundary(db, target, busy))) return;
+    const desk = owner(box, location);
+    if (busy && !(step && interrupt)) return desk && (await clearTree(this, sessionID, desk)) ? "wait" : undefined;
+    if (desk) return desk;
+    if (step || desks.has(key(box, location)) || !(await host.cold(target))) return;
+    return warming(box, target) ?? "wait";
+  }
+
+  private async alerts({ sessionID, location }: { sessionID: string; location?: Location }, step?: Step) {
+    const { box } = this;
+    const file = box.host;
+    const pending = alerts.pending(file, sessionID, step);
+    if (!pending) return;
+    const { through } = pending;
+    const quiet = () => alerts.quiet(file, sessionID, through);
+    const here = box.snapshot((db) => db.query<State & { busy: number }, [string]>(loading).get(sessionID));
+    if (!here || (location && key(box, location) !== key(box, here))) return quiet();
+    const opening = step && startsTurn(here, step);
+    const target = { sessionID, location: here };
+    if (!opening && !pending.loud) return;
+    const desk = opening ? "opening" : await this.alertDesk(target, !!here.busy, !!step, !!pending.interrupt);
+    if (desk === "wait") return;
+    if (!desk) return quiet();
+    const directory = here.directory;
+    const space = await classify(directory, AbortSignal.timeout(1000)).catch(() => undefined);
+    if (!space) return quiet();
+    const input = { session: sessionID, through, directory, space };
+    if (desk !== "opening") return serial(sessionID, () => this.ring(target, desk, input, step));
+    if (step) {
+      const notice = alerts.claim(file, input, (db) => {
+        const next = db.query<State & { busy: number }, [string]>(loading).get(sessionID);
+        if (next?.busy && key(box, next) === key(box, here)) return next.floor;
+      });
+      if (notice) step.messages.push(notice);
+    }
+  }
+
+  private async ring(target: Target, desk: Desk, input: alerts.Request, step?: Step) {
+    const { box, host } = this;
+    const { sessionID, location } = target;
+    const quiet = () => alerts.quiet(box.host, sessionID, input.through);
+    const release = host.reserve({ ...target, route: "alert", urgent: false });
+    if (!release) return quiet();
+    try {
+      const loaded = await clearTree(this, sessionID, desk);
+      if (!loaded) return quiet();
+      let steer = false;
+      const notice = alerts.claim(box.host, { ...input, effect: step ? "interrupted" : "woke" }, (db) => {
+        if (owner(box, location) !== desk) return;
+        const current = children(db, box, sessionID);
+        if (!current) return;
+        for (const [id, child] of current) if (loaded.get(id) !== child) return;
+        const here = this.alertBoundary(db, target, !!step);
+        steer = !!here?.notes;
+        return here?.floor;
+      });
+      if (!notice) return;
+      if (step) {
+        step.messages.push(notice);
+        return;
+      }
+      const id = notice.metadata.alert;
+      waking.add(id);
+      try {
+        await host.synthetic({ ...notice, sessionID, id, delivery: steer ? "steer" : "queue", resume: true });
+      } finally {
+        waking.delete(id);
+        alerts.pending(box.host, sessionID);
+      }
+    } finally {
+      release();
+    }
   }
 
   private plans(
@@ -585,7 +687,7 @@ export class Consumer implements Gate {
     const metadata: Record<string, unknown> = JSON.parse(here.metadata ?? "{}");
     const guard = host.guard(target, desk !== undefined);
     if (guard !== "clear" && guard !== "review") return;
-    const opening = !!event?.first || (!!here.replied && !!(here.user || here.notes));
+    const opening = startsTurn(here, event);
     const pending = review && currentCall(db, sessionID, review.messageID, here) ? review.letters : undefined;
     const idle = rest(db, sessionID);
     box.detach(sessionID, idle.park?.at);

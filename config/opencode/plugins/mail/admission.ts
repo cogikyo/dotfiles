@@ -11,7 +11,9 @@ import {
 import { holding } from "../publish/saved.ts";
 import { dismissed, Question, releasing } from "../question/ledger.ts";
 import { hasRunner } from "../question/rpc.ts";
+import { holds } from "../sessions/hold.ts";
 import { namespace } from "../sessions/snooze/key.ts";
+import { status as snooze } from "../sessions/snooze/ledger.ts";
 import { tag } from "../sessions/tags.ts";
 import { reviewing } from "../workflow/review.ts";
 import { opened } from "./store.ts";
@@ -41,6 +43,15 @@ export const waiting = (question: Question, tree?: Database) =>
   });
 
 export const ledger = `${namespace("question")}q/*`;
+
+export function alertHeld(db: Database, file: string, id: string, metadata: Record<string, unknown>) {
+  if (metadata.park !== undefined || metadata.parkReturn !== undefined || holds(db, { id, metadata })) return true;
+  if (snooze(file, id).held) return true;
+  return !!db
+    .query(`SELECT 1 FROM kv WHERE key GLOB ? AND value ->> '$.root'=? AND value ->> '$.state'='open'
+    AND (value ->> '$.approval' OR value ->> '$.secret' OR json_type(value,'$.terminal') IS NOT NULL) LIMIT 1`)
+    .get(ledger, id);
+}
 
 export const openDecision = (db: Database, root: string) =>
   !!admission(root) ||

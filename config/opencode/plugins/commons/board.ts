@@ -3,7 +3,8 @@ import { RootID } from "../focus/rpc.ts";
 import { opened } from "../mail/store.ts";
 import { maintainer, standsBy } from "../sessions/roles.ts";
 import * as channel from "./channel.ts";
-import { audit, effects, feedback, follow, mark, reach, Reach, recipients } from "./controls.ts";
+import { prepare } from "./alerts.ts";
+import { audit, effects, feedback, follow, mark, Reach, recipients } from "./controls.ts";
 import {
   append,
   checked,
@@ -262,7 +263,8 @@ async function post(here: Access, draft: Draft, repos: readonly (typeof Scope.Ty
   const { name, kind: requested, tagline, distinct, headline, until, repos: inputs, ...body } = draft;
   const ids = body.rank ? [session, ...body.rank] : [];
   const eligible = body.rank && (await personal(here, ids));
-  const sent = await write(
+  const notify = await prepare(here, name);
+  return write(
     here,
     (view, db) => {
       const { now: at } = view;
@@ -295,11 +297,10 @@ async function post(here: Access, draft: Draft, repos: readonly (typeof Scope.Ty
         report({ ...view, rank: body.rank }, { ...added, seq }, kind),
         ...others,
       ]);
-      return { receipt, row: { ...added, seq }, events: existing ? view.events : [] };
+      return { ...receipt, ...notify(view, db, { ...added, seq }, life!) };
     },
     ids,
   );
-  return { ...sent.receipt, ...(await reach(here, sent.row, sent.events)) };
 }
 
 async function transfer(here: Access, name: string, to?: string) {

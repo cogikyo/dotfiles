@@ -1,18 +1,17 @@
 import type { Database } from "bun:sqlite";
 import { Schema } from "effect";
 import { RootID } from "../focus/rpc.ts";
-import { opened } from "../mail/store.ts";
 import { append, type Note, type Post, type PostID, pulse, type Stored } from "./events.ts";
 import { classify, type Space } from "./policy.ts";
 import { type Access, page, type View, write } from "./store.ts";
-import { live, people, type Person, type Topic } from "./topics.ts";
+import { live, type Person, type Topic } from "./topics.ts";
 
 type Subscription = Extract<Stored, { kind: "subscribe" }>;
 type Visible = ReadonlyMap<string, Person>;
 type Recipient = Person & { space: Space };
 type Cause = ({ kind: "subscription" } & Subscription["data"]) | { kind: "tag" };
 const Loudness = Schema.Literals(["quiet", "wake", "interrupt"]);
-type Target = { session: string; cause: Cause; loudness: typeof Loudness.Type };
+export type Target = { session: string; cause: Cause; loudness: typeof Loudness.Type };
 export const Reach = Schema.optionalKey(Schema.Array(Schema.Struct({ session: RootID, loudness: Loudness })));
 
 export function subscriptions(events: readonly Stored[], at = 0) {
@@ -44,20 +43,57 @@ function levelOf(row: Note | Post, data: Subscription["data"]): Target["loudness
   return level === "urgent" ? "interrupt" : "wake";
 }
 
-export function audience(row: Stored, events: readonly Stored[], eligible: ReadonlyMap<string, Recipient>): Target[] {
+function matching(row: Note | Post, events: readonly Stored[], now: number, open: (id: string) => boolean) {
+  const history = events.filter(
+    (event) =>
+      event.topic === row.topic &&
+      event.space === row.space &&
+      (event.kind === "note" ||
+        event.kind === "open" ||
+        event.kind === "close" ||
+        ((event.kind === "subscribe" || event.kind === "unsubscribe") && open(event.session))),
+  );
+  const prior = subscriptions(
+    history.filter((event) => event.seq < row.seq),
+    row.at,
+  );
+  const changes = history.filter((event) => event.seq > row.seq);
+  const current = changes.length ? subscriptions(history, now) : prior;
+  return prior.flatMap(({ session, data }): Target[] => {
+    const before = levelOf(row, data);
+    if (!before) return [];
+    const same = (sub: Subscription) => sub.session === session && sub.data.post === data.post;
+    const latest = changes.length ? current.find(same) : { data };
+    if (!latest) return [];
+    const loudness = levelOf(row, latest.data);
+    if (!loudness) return [];
+    let quiet = before === "quiet";
+    for (const event of changes) {
+      if (event.session !== session) continue;
+      if (event.kind === "unsubscribe" && event.data.post === data.post) return [];
+      if (event.kind === "subscribe" && same(event) && !event.data.bell) quiet = true;
+    }
+    return [{ session, loudness: quiet ? "quiet" : loudness, cause: { kind: "subscription", ...latest.data } }];
+  });
+}
+
+export function audience(
+  row: Stored,
+  events: readonly Stored[],
+  eligible: ReadonlyMap<string, Recipient>,
+  now = row.at,
+): Target[] {
   if ((row.kind !== "note" && row.kind !== "post") || row.unrated) return [];
   const matches = new Map<string, Target>();
   const open = (id: string) => {
     const person = eligible.get(id);
     return id !== row.session && person?.space === row.space && !person.closed;
   };
-  const prior = events.filter((event) => event.topic === row.topic && event.space === row.space && event.seq < row.seq);
-  for (const { session, data } of subscriptions(prior, row.at)) {
-    const loudness = levelOf(row, data);
-    if (!loudness || !open(session)) continue;
+  for (const target of matching(row, events, now, open)) {
+    const { session, loudness } = target;
     const previous = matches.get(session);
     if (previous && (previous.loudness !== "quiet" || loudness === "quiet")) continue;
-    matches.set(session, { session, loudness, cause: { kind: "subscription", ...data } });
+    matches.set(session, target);
   }
   if (row.kind === "post")
     for (const session of row.data.to ?? [])
@@ -78,25 +114,6 @@ export async function recipients(visible: Visible, signal: AbortSignal) {
     }),
   );
   return eligible;
-}
-
-export async function tags(here: Access, to: readonly string[]) {
-  const visible = opened(here.file, (host) => people(host, [], [...to]));
-  const targets = await recipients(visible, here.signal);
-  if (to.some((id) => id === here.author || targets.get(id)?.space !== here.space))
-    throw new Error("Tag other visible, open top-level sessions in this space.");
-  return targets;
-}
-
-export async function reach(here: Access, row: Note | Post, events: Stored[]) {
-  if (!row.data.level && !(row.kind === "post" && row.data.to)) return {};
-  const ids = events.flatMap((event) =>
-    event.kind === "subscribe" && event.topic === row.topic ? [event.session] : [],
-  );
-  if (row.kind === "post" && row.data.to) ids.push(...row.data.to);
-  const visible = opened(here.file, (host) => people(host, [], ids));
-  const eligible = await recipients(visible, here.signal);
-  return { reach: audience(row, events, eligible).map(({ session, loudness }) => ({ session, loudness })) };
 }
 
 export function findPost(topic: Topic, id: typeof PostID.Type) {
