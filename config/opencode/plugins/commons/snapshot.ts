@@ -7,7 +7,7 @@ import { maintainer } from "../sessions/roles.ts";
 import { serial } from "../sessions/writes.ts";
 import { type Audience, counts, recording } from "./counts.ts";
 import { active, inspect, type Look, type Note, participates, type Stored } from "./events.ts";
-import { extend, trim } from "./extras.ts";
+import { extend, select } from "./extras.ts";
 import { classify, display } from "./policy.ts";
 import { body, type Snapshot, type Topic as Card } from "./rpc.ts";
 import { recent } from "./store.ts";
@@ -255,7 +255,7 @@ async function build(source: Source, rows: Stored[], topic: Topic, cache: Cache)
   return rank && result.note ? { ...result, note: { ...result.note, rank } } : result;
 }
 
-function publish(topics: Card[], visible: Visible, pulse?: Snapshot["pulse"]) {
+function screenJSON(input: unknown, visible: Visible) {
   const ids = new Set<string>();
   const pattern = /\bses_[A-Za-z0-9_-]{1,60}(?![A-Za-z0-9_-])/gu;
   const screen = (text: string) =>
@@ -264,7 +264,7 @@ function publish(topics: Card[], visible: Visible, pulse?: Snapshot["pulse"]) {
       ids.add(id);
       return id;
     });
-  const safe = JSON.stringify({ topics, pulse }, (key, value) => {
+  const safe = JSON.stringify(input, (key, value) => {
     if (typeof value !== "string" || ["name", "label", "topic", "what"].includes(key)) return value;
     if (key === "reason" || key === "why") {
       const text = value.replace(pattern, (id) => (visible.has(id) ? id : "[hidden]"));
@@ -284,49 +284,30 @@ function publish(topics: Card[], visible: Visible, pulse?: Snapshot["pulse"]) {
       ...(closed && { closed: true }),
     };
   }
-  const result: Pick<Snapshot, "topics" | "pulse"> = JSON.parse(safe);
-  return { people: names, ...result };
+  return { safe, people: names };
 }
-
-const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
-const limit = 512 * 1024;
 
 function fit(
   cards: Card[],
   visible: Visible,
   stats: Pick<Snapshot, "days" | "last24h">,
-  options: { now: number; extend: () => ReturnType<typeof extend> },
+  options: { now: number; extra: ReturnType<typeof extend> },
 ): Snapshot {
-  const topics = cards.map((item) => ({ ...item, versions: [...item.versions], posts: [...item.posts] }));
-  let payload = { space, ...publish(topics, visible), ...stats };
   const at = iso(options.now);
-  const size = (data: typeof payload) => bytes({ ...data, at, rev: "0".repeat(64) });
-  const base = size(payload);
-  let excess = base - limit;
-  if (excess <= 0) {
-    const max = Math.min(limit, base + 98_304);
-    const extra = trim(options.extend(), (extended, pulse) => {
-      const candidate = { space, ...publish(extended, visible, pulse), ...stats };
-      if (Object.keys(candidate.people).length <= 2000 && size(candidate) <= max) return candidate;
-    });
-    if (extra) payload = extra;
-  }
-  for (const kind of ["versions", "posts"] as const) {
-    if (excess <= 0) break;
-    const rows = topics
-      .flatMap((topic) => topic[kind].map((entry) => ({ at: entry.at, topic })))
-      .toSorted((a, b) => a.at.localeCompare(b.at));
-    for (const [i, { topic }] of rows.entries()) {
-      const removed = topic[kind].pop()!;
-      topic[`${kind}_omitted`]++;
-      excess -= bytes(removed) - 1;
-      if (excess > 0 && i + 1 < rows.length) continue;
-      payload = { space, ...publish(topics, visible), ...stats };
-      excess = size(payload) - limit;
-      if (excess <= 0) break;
-    }
-  }
-  if (excess > 0) throw new Error("commons: snapshot exceeds 512 KiB");
+  const payload = select(cards, options.extra, {
+    measure(topics, pulse) {
+      const { safe, people: names } = screenJSON({ topics, pulse }, visible);
+      const result: Pick<Snapshot, "topics" | "pulse"> = JSON.parse(safe);
+      const data = { space, people: names, ...result, ...stats };
+      const size = Buffer.byteLength(JSON.stringify({ ...data, at, rev: "0".repeat(64) }));
+      return { data, size, people: names };
+    },
+    weigh(row) {
+      const { safe, people: names } = screenJSON(row, visible);
+      return { size: Buffer.byteLength(safe), people: names };
+    },
+  });
+  if (!payload) throw new Error("commons: snapshot exceeds size or people limit");
   const canonical = body(payload);
   const rev = new Bun.CryptoHasher("sha256").update(JSON.stringify(canonical)).digest("hex");
   return { at, rev, ...canonical };
@@ -387,7 +368,7 @@ export function snapshot(file: string) {
     const sorted = cards.toSorted((a, b) => priority(b) - priority(a) || b.last.localeCompare(a.last));
     return fit(sorted, visible, await tally(who, now, signal), {
       now,
-      extend: () => inspect(file, (db) => extend(db, sorted, { visible, events, now, through })),
+      extra: inspect(file, (db) => extend(db, sorted, { visible, events, now, through })),
     });
   }
   return (signal: AbortSignal) => serial(lock, () => run(signal));
