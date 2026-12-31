@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { Session } from "@opencode/schema/session";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -29,10 +30,9 @@ const schema = `
   CREATE TABLE event_sequence (aggregate_id TEXT, seq INTEGER);
   CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT);`;
 
-function fixture(target: string, metadata: object, guard?: (file: string) => Host["guard"], location?: string) {
-  const root = mkdtempSync(path.join(tmpdir(), "mail-wake-"));
-  const directory = location ?? root;
-  const file = path.join(root, "host.db");
+function fixture(target: string, metadata: object, guard?: (file: string) => Host["guard"]) {
+  const directory = mkdtempSync(path.join(tmpdir(), "mail-wake-"));
+  const file = path.join(directory, "host.db");
   const db = new Database(file);
   db.run(schema);
   for (const [id, saved] of [
@@ -83,7 +83,7 @@ function fixture(target: string, metadata: object, guard?: (file: string) => Hos
       unregister();
       box.db.close();
       db.close();
-      rmSync(root, { recursive: true });
+      rmSync(directory, { recursive: true });
     },
   };
 }
@@ -205,8 +205,9 @@ const space = "personal";
 type Level = "important" | "urgent";
 
 async function topics() {
-  const world = fixture(pm, {}, undefined, import.meta.dir);
+  const world = fixture(pm, {});
   const { directory, box, consumer, publish } = world;
+  execFileSync("git", ["init", "--quiet", directory]);
   const storage = store(box.host, { get: async () => undefined });
   await storage.prepare();
   const author: Access = { ...storage, author: sender, space, signal: new AbortController().signal };

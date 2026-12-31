@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import * as board from "./board.ts";
 import * as channel from "./channel.ts";
 import { active, append, change, inspect, memberships, store } from "./events.ts";
@@ -17,7 +20,8 @@ let peer: Access;
 let read: ReturnType<typeof snapshot>;
 
 beforeEach(async () => {
-  root = mkdtempSync("/tmp/opencode/commons-");
+  root = mkdtempSync(path.join(tmpdir(), "commons-"));
+  execFileSync("git", ["init", "--quiet", root]);
   const file = `${root}/host.db`;
   host = new Database(file);
   host.exec(`
@@ -25,7 +29,7 @@ beforeEach(async () => {
     CREATE TABLE session_message(id,session_id,type,seq,time_created,data);
   `);
   for (const id of ["ses_keeper", "ses_peer", "ses_other"])
-    host.query("INSERT INTO session_v2(id,title,directory,time_updated) VALUES(?,?,?,0)").run(id, id, import.meta.dir);
+    host.query("INSERT INTO session_v2(id,title,directory,time_updated) VALUES(?,?,?,0)").run(id, id, root);
   const storage = store(file, { get: async () => undefined });
   await storage.prepare();
   keeper = { ...storage, author: "ses_keeper", space, signal };
@@ -129,8 +133,7 @@ test("extra detail trims oldest first, then disappears together without displaci
   const stamp = { space, topic, session: keeper.author, at: Date.now() } as const;
   const reason = "📅".repeat(200);
   const to = ["a", "b", "c", "d", "e"].map((letter) => `ses_${letter.repeat(60)}`);
-  for (const id of to)
-    host.query("INSERT INTO session_v2(id,directory,time_updated) VALUES(?,?,0)").run(id, import.meta.dir);
+  for (const id of to) host.query("INSERT INTO session_v2(id,directory,time_updated) VALUES(?,?,0)").run(id, root);
   function posts(db: Database, count: number) {
     let seq = 0;
     for (let i = 0; i < count; i++) {
@@ -146,7 +149,7 @@ test("extra detail trims oldest first, then disappears together without displaci
     const post = posts(db, 40);
     for (let i = 0; i < 100; i++) {
       const session = `ses_sub_${i}`;
-      host.query("INSERT INTO session_v2(id,directory,time_updated) VALUES(?,?,0)").run(session, import.meta.dir);
+      host.query("INSERT INTO session_v2(id,directory,time_updated) VALUES(?,?,0)").run(session, root);
       const who = { ...stamp, session, at: stamp.at + i };
       append(db, { ...who, kind: "subscribe", data: { reason, levels: "all" } });
       append(db, { ...who, kind: "react", data: { seq: post, what: "ready" } });
