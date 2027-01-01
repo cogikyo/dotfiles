@@ -49,6 +49,7 @@ type TransformationItem = {
 
 type EventPayload = {
   type?: string;
+  stop_reason?: string;
   message?: { usage?: Usage; input_transformations?: unknown };
   usage?: Usage;
   input_transformations?: unknown;
@@ -227,6 +228,7 @@ function parseEvent(state: Parsed, raw: string) {
       if (!state.sawTransformations) addDropped(state, data.input_transformations);
       applyEdits(state, data.context_management?.applied_edits);
     }
+    return data.type;
   } catch {}
 }
 
@@ -257,6 +259,7 @@ function wrapBody(
   body: ReadableStream<Uint8Array>,
   contentType: string,
   hooks: {
+    accept: () => void;
     onDropped: (parsed: Parsed) => void;
     onDone: (parsed: Parsed) => void;
     onStopped: (parsed: Parsed) => void;
@@ -276,10 +279,13 @@ function wrapBody(
     seen: false,
   };
   let text = "";
+  let settled = false;
   const scan = (line: string) => {
     if (!line.startsWith("data:")) return;
-    if (!line.includes('"message_start"') && !line.includes('"message_delta"')) return;
-    parseEvent(parsed, line.slice(5));
+    if (!/"(?:message_start|message_delta|message_stop|error)"/u.test(line)) return;
+    const type = parseEvent(parsed, line.slice(5));
+    if (!settled && type === "message_stop") hooks.accept();
+    if (type === "message_stop" || type === "error") settled = true;
     hooks.onDropped(parsed);
   };
   // Pull through rather than tee() so a consumer cancel aborts the upstream fetch.
@@ -294,6 +300,7 @@ function wrapBody(
           text += decoder.decode();
           if (!isEventStream) {
             const data: EventPayload = JSON.parse(text);
+            if (data.type === "message" && data.stop_reason) hooks.accept();
             applyUsage(parsed, data.usage);
             addDropped(parsed, data.input_transformations);
             applyEdits(parsed, data.context_management?.applied_edits);
@@ -403,12 +410,13 @@ export function fingerprinting(log: (effect: Effect.Effect<void>) => void) {
       }
     },
 
-    watch(state: Sent, turn: Turn, response: Response) {
+    watch(state: Sent, turn: Turn, response: Response, accept: () => void) {
       if (!response.ok || !response.body) return response;
       const { sections, account, model, started } = state;
       const sent = { sections, account, model, started };
       try {
         const stream = wrapBody(response.body, response.headers.get("content-type") ?? "", {
+          accept,
           onDropped: (parsed) => {
             if (sections) emitDropped(parsed, turn.sessionID, account.id);
           },

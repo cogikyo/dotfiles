@@ -9,6 +9,7 @@ import { Effect, Fiber, Schema } from "effect";
 import { api as collab } from "../collab/rpc.ts";
 import { assign, configured, followsPin, identify, managed } from "../sessions/choices.ts";
 import { missing } from "../sessions/model.ts";
+import { serving } from "../sessions/served.ts";
 import { admitting, serial } from "../sessions/writes.ts";
 import { isLongContextError, LONG_CONTEXT_BETAS } from "./claude-auth/betas.js";
 import { config } from "./claude-auth/model-config.js";
@@ -147,8 +148,18 @@ export default Plugin.define({
 
     const clear = clearing(ctx, log);
     const fingerprints = fingerprinting(log);
-    const observe = (state: Signed, turn: Turn, response: Response) =>
-      fingerprints.watch(state, turn, clear.watch(state, turn.sessionID, response));
+    const served = serving(
+      {
+        session: (sessionID) => ctx.session.get({ sessionID }),
+        set: ctx.storage.set,
+        remove: ctx.storage.remove,
+      },
+      log,
+    );
+    const observe = (state: Signed, turn: Turn & { request: Request }, response: Response) =>
+      fingerprints.watch(state, turn, clear.watch(state, turn.sessionID, response), () => {
+        if (state.route.top && !turn.request.signal.aborted) served.accept(turn, state.account.id);
+      });
     const registry = new Map<string, Account>(
       all.map(({ id, main, configDir, loginCommand }) => [
         id,
@@ -598,6 +609,17 @@ export default Plugin.define({
       );
     }
     const release = [...coordinators.values()].map((credentials) => credentials.listen(log));
-    return () => release.forEach((close) => close());
+    const controller = new AbortController();
+    void (async () => {
+      for await (const { data } of ctx.event.subscribe({ types: ["session.deleted"], signal: controller.signal }))
+        served.forget(data.sessionID);
+    })().catch((error: unknown) => {
+      if (!controller.signal.aborted)
+        log(Effect.logWarning("anthropic: watch sessions failed", { error: String(error) }));
+    });
+    return () => {
+      controller.abort();
+      release.forEach((close) => close());
+    };
   },
 });

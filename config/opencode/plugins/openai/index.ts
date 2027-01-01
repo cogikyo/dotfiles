@@ -3,6 +3,7 @@ import type { SessionHttpRequest } from "@opencode/plugin/effect/session";
 import { Session } from "@opencode/schema/session";
 import type { SessionMessage } from "@opencode/schema/session-message";
 import { Effect, Predicate, Semaphore, Stream } from "effect";
+import { serving } from "../sessions/served.ts";
 import { codexAccount, codexProvider } from "../usage/openai.ts";
 import { usageProviders } from "../usage/providers.ts";
 import { capacity, inspect, invalidate, leader, survey, track, type State } from "./pool.ts";
@@ -186,6 +187,7 @@ const route = Effect.fnUntraced(function* (
   ctx: Plugin.Context,
   event: SessionHttpRequest,
   log: (effect: Effect.Effect<void>) => void,
+  served: ReturnType<typeof serving>,
 ) {
   const { request, kind } = event;
   if (!request.url.startsWith(`${guarded}/`)) return limit();
@@ -232,6 +234,7 @@ const route = Effect.fnUntraced(function* (
           signal: flight.signal,
           async accept() {
             if (abort.aborted) return;
+            served.accept(event, spec.id);
             const preference = first === null ? "unknown" : (first ?? "auto");
             const key = `${preference}/${label}/${kind}`;
             if (!accepted.has(key)) {
@@ -286,6 +289,15 @@ export default Plugin.define({
     }
 
     const log = Effect.runForkWith(yield* Effect.context());
+    const run = Effect.runPromiseWith(yield* Effect.context());
+    const served = serving(
+      {
+        session: (sessionID) => run(ctx.session.get({ sessionID })),
+        set: (key, value) => run(ctx.storage.set(key, value)),
+        remove: (key) => run(ctx.storage.remove(key)),
+      },
+      log,
+    );
     yield* ctx.session.hook("experimental.step", ({ sessionID, first }) =>
       Effect.sync(() => {
         if (first) release(sessionID);
@@ -304,6 +316,7 @@ export default Plugin.define({
         Stream.runForEach(({ type, data, created }) => {
           release(data.sessionID, created);
           if (type !== "session.deleted") return Effect.void;
+          served.forget(data.sessionID);
           return ctx.storage.remove(accountKey(data.sessionID)).pipe(Effect.catchCause(Effect.logError));
         }),
         Effect.tapCause(Effect.logError),
@@ -313,7 +326,7 @@ export default Plugin.define({
       "http.request",
       Effect.fnUntraced(function* (event: SessionHttpRequest & { response?: Response }) {
         if (event.response) return;
-        event.response = yield* route(ctx, event, log);
+        event.response = yield* route(ctx, event, log, served);
       }),
       { providerID },
     );

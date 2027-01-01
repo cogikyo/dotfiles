@@ -77,6 +77,9 @@ const rejected = Schema.toStandardSchemaV1(Schema.Struct({}));
 const Fill = Schema.Struct({ tokens: Schema.Finite, limit: Schema.optional(Schema.Finite) });
 
 const most = 200;
+const roots = Schema.toStandardSchemaV1(
+  Schema.Struct({ roots: Schema.Array(Schema.String).check(Schema.isMaxLength(most)) }),
+);
 
 export const busiest = 16;
 
@@ -360,10 +363,12 @@ export const api = Rpc.define({
       },
     },
     context: {
-      input: Schema.toStandardSchemaV1(
-        Schema.Struct({ roots: Schema.Array(Schema.String).check(Schema.isMaxLength(most)) }),
-      ),
+      input: roots,
       output: Schema.toStandardSchemaV1(Schema.Record(Schema.String, Fill)),
+    },
+    accounts: {
+      input: roots,
+      output: Schema.toStandardSchemaV1(Schema.Record(Schema.String, ProviderID)),
     },
     messages: {
       input: Schema.toStandardSchemaV1(Read),

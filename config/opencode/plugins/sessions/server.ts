@@ -59,6 +59,7 @@ import {
 import { api, limits, type Change, type Limit, type Saved } from "./rpc.ts";
 import { missing, requests } from "./request.ts";
 import { backoff, checks } from "./quiet.ts";
+import { accounts } from "./served.ts";
 import { readProviderStats } from "./stats.ts";
 import { projects } from "./snooze/server.ts";
 import { idleGroups } from "./snooze/roster.ts";
@@ -536,6 +537,7 @@ export default Plugin.define({
       setOrchestratorDefault: (input, context) => setOrchestratorDefault(ctx, aligned, input, context),
       setModel: (input, context) => setModel(ctx, store, aligned, input, context),
       context: async ({ roots }) => measure(store, roots),
+      accounts: async ({ roots }) => accounts(store, roots),
       messages: async (input, { error }) => {
         const page = read(store, input);
         if (typeof page !== "string") return page;
