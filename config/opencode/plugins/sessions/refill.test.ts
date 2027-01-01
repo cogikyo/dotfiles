@@ -51,8 +51,11 @@ function sample(windows = [week()], sampledAt = now, id = "openai") {
   });
 }
 
+const logins = Reflect.get(globalThis, Symbol.for("opencode.openai.logins")) as Map<string, unknown>;
+
 function database() {
   setSystemTime(now);
+  logins.clear();
   const directory = mkdtempSync(join(tmpdir(), "astra-wait-"));
   const file = join(directory, "db");
   const cache = process.env.XDG_CACHE_HOME;
