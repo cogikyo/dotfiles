@@ -50,14 +50,37 @@ def busy():
     )
     if set(slices.split()) - {"background.slice"}:
         return "timed"
-    probe = subprocess.run(
-        ("pgrep", "-x", "go([0-9][0-9.a-z-]*)?|compile|link|asm|cgo"),
-        stdout=subprocess.DEVNULL,
-        timeout=10,
-    )
-    if probe.returncode != 1:
-        probe.check_returncode()
+    drivers = set()
+    testing = set()
+    other = set()
+    for line in output("ps", "-eo", "pid=,ppid=,etimes=,comm=").splitlines():
+        pid, parent, age, *names = line.split(maxsplit=3)
+        name = names[0] if names else ""
+        if name in {"compile", "link", "asm", "cgo", "vet"}:
+            return "build"
+        if re.fullmatch(r"go([0-9][0-9.a-z-]*)?", name):
+            if int(age) >= 3 * 3600:
+                return "build"
+            drivers.add(pid)
+        if name.endswith(".test"):
+            testing.add(parent)
+        else:
+            other.add(parent)
+    if drivers - testing or drivers & other:
         return "build"
+
+
+def wait(deadline):
+    reason = "time"
+    while time.monotonic() < deadline:
+        reason = busy() or ("io" if pressure() else None)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return reason or "time"
+        if not reason:
+            return
+        time.sleep(min(5, remaining))
+    return reason
 
 
 def entry(bucket, name, remove=None):
@@ -108,13 +131,11 @@ def measure(shard, stack, deadline):
             start = time.monotonic()
             if start >= deadline:
                 return None, "scan-limit"
-            if start >= next_check:
-                if reason := busy():
+            if start >= next_check or pressure():
+                if reason := wait(deadline):
                     return None, reason
                 start = time.monotonic()
                 next_check = start + 3
-            if pressure():
-                return None, "io"
             for name in names[n : n + 512]:
                 if pattern.fullmatch(name) and (data := entry(bucket, name)):
                     entries.append((data, bucket, name))
@@ -137,6 +158,7 @@ def stamp():
 
 
 def run():
+    deadline = time.monotonic() + 9 * 60
     result, reason = "error", "failure"
     shard, size, removed, due = 0, -1, 0, -1
     lock = None
@@ -157,7 +179,7 @@ def run():
             shard = int(cursor.read_text())
             if not 0 <= shard < SHARDS:
                 raise ValueError("invalid Go cache shard")
-        if conflict := busy():
+        if conflict := wait(deadline):
             result, reason = "busy", conflict
             return
         uuid = output("findmnt", "-no", "UUID", "-T", ".")
@@ -168,7 +190,7 @@ def run():
 
         cutoff = time.time_ns() - 4 * 3600 * 10**9
         with ExitStack() as stack:
-            entries, conflict = measure(shard, stack, time.monotonic() + 180)
+            entries, conflict = measure(shard, stack, deadline)
             with NamedTemporaryFile("w", dir=".", delete_on_close=False) as f:
                 f.write(str((shard + 1) % SHARDS))
                 f.close()
@@ -179,11 +201,10 @@ def run():
             size = sum(data[1] for data, _, _ in entries)
             eligible = sum(data[1] for data, _, _ in entries if data[0] < cutoff)
             due = min(eligible, max(size - TARGET, 0))
-            deadline = time.monotonic() + 300
             for start in range(0, len(entries), BATCH):
                 if due == 0:
                     break
-                if conflict := ("time" if time.monotonic() >= deadline else busy()):
+                if conflict := wait(deadline):
                     result, reason = "partial", conflict
                     return
                 before = committed()
@@ -207,7 +228,7 @@ def run():
                 if ms >= 3000:
                     result, reason = "pressure", "commit"
                     raise SystemExit(1)
-                time.sleep(1 + ms / 100)
+                time.sleep(min(1 + ms / 100, max(0, deadline - time.monotonic())))
             result, reason = (
                 "done",
                 ("protected" if size - removed > TARGET else "target"),
