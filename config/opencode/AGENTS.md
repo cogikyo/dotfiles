@@ -175,8 +175,8 @@ Write it the way the language and codebase already do.
 - Before building a tool, look for a **plugin or extension** in tools the project already uses.
 - Check **current docs** before copying an API from memory or old code.
 - Use the **repository's own** rebuild and update commands when it has them.
-- Cullyn wants **Blood** for anything new you'd otherwise write in Python, including throwaway scripts.
-  - Use Python only when something concrete requires it, such as a Python-only library.
+- Cullyn wants **Blood** for anything new you'd otherwise write in Python, JavaScript or TypeScript, including throwaway scripts.
+  - Use those only when the project or something concrete requires it, such as a Python-only library.
 
 ### Candor
 
