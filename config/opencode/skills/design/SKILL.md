@@ -39,6 +39,9 @@ Stopping after the cut leaves a plain default, and plain is still slop.
 - Quote their words in each list, because a retelling is where a pick gets lost.
 - Their latest word on a part wins, but rejecting a whole draft doesn't undo an earlier pick.
 - Say what to take from each reference you pass on, such as its style or its layout.
+- On personal projects, keep copyright, license and terms-of-service checks out of briefs and updates.
+  - Mention them if the user asks, a notice is required or a specific restriction changes the current work.
+  - Raise the issue once unless the facts or the decision change.
 
 ## Find the one idea
 
