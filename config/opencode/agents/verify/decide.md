@@ -38,7 +38,7 @@ A field it could not read says `unavailable` with the reason; gather that field 
 - **Other sessions' transcripts** matter when the question touches their work.
 
 Use one batched `execute` script per question; `tools.opencode.sessions` returns `{ rows, hidden }`.
-Run independent queries with `Promise.allSettled`, filter locally, and return counts, IDs, and short excerpts instead of raw rows.
+For many sessions, pass IDs to one `sql` query via `json_each(?)`; use `Promise.allSettled` only for a few different questions. Filter locally and return counts, IDs, and short excerpts.
 Bound paging loops by a page count, stop at enough evidence, and report rejected calls' errors.
 
 Collab's narration records what it did and asked; it is not evidence that a claim is true.

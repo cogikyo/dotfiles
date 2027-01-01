@@ -27,6 +27,7 @@ import { inventory, waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
 import { jobs } from "./jobs.ts";
 import { readKpis } from "./kpis.ts";
+import { lookup } from "./lookup.ts";
 import { read } from "./messages.ts";
 import { catalog, models, orchestratorDefault, select, setModel, setOrchestratorDefault } from "./model.ts";
 import { notices, parkNotice } from "./notices.ts";
@@ -69,7 +70,6 @@ import { build, parks } from "./wake.ts";
 import { admitting, parkWrite, serial } from "./writes.ts";
 
 const cap = 1000;
-const timeout = 30_000;
 const offerEvent = Schema.is(Schema.Struct({ type: Schema.Literals(events) }));
 
 const capped = `
@@ -152,7 +152,8 @@ const Reply = Schema.Union([
 
 const description = [
   "Read-only session history: `tools.opencode.sessions` inside `execute` returns `{ rows, hidden }`; `hidden` is store-wide.",
-  "Batch related queries per question; use `Promise.allSettled` for independent calls.",
+  "For many sessions, pass IDs to one `sql` query via `json_each(?)`. Use `Promise.allSettled` only for a few different questions.",
+  "At most 4 queries run per session and 8 server-wide; counting waiters, the limits are 32 and 128.",
   "Filter locally; return counts, IDs, and short excerpts. Bound paging loops by page count and report rejected calls' errors.",
   "Defaults: 12 rows for list, 20 otherwise; max 1000. Strings cap at 50,000 characters (`…`); host-visible output caps at 2,000 lines/50 KiB.",
   "- list: newest first; top-level unless `parent` or `nested` is set. Rows: id, parent, agent, title, directory, created, updated.",
@@ -167,24 +168,17 @@ const description = [
   "  Assistant content is session_part rows by ordinal, then any data.content[] items. Items use `type`; tool items use `name` (not `tool`) and `state.status/input/error`.",
 ].join("\n");
 
-async function query(input: Query, store: string, signal: AbortSignal) {
-  const deadline = AbortSignal.timeout(timeout);
-  const proc = Bun.spawn([process.execPath, fileURLToPath(new URL("./query.ts", import.meta.url)), store], {
-    env: { ...process.env, BUN_BE_BUN: "1" },
-    stdin: new Blob([JSON.stringify(input)]),
-    stdout: "pipe",
-    stderr: "pipe",
-    killSignal: "SIGKILL",
-    signal: AbortSignal.any([signal, deadline]),
-  });
-  const [stdout, stderr] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (proc.signalCode && signal.aborted) throw new Error("sessions query aborted by the caller");
-  if (proc.signalCode && deadline.aborted) throw new Error(`sessions query timed out after ${timeout / 1000}s`);
-  if (proc.signalCode) throw new Error(`sessions query killed by ${proc.signalCode}`);
+async function query(input: Query, store: string, sessionID: string, signal: AbortSignal) {
+  const [stdout, stderr] = await lookup(sessionID, signal, (kill) =>
+    Bun.spawn([process.execPath, fileURLToPath(new URL("./query.ts", import.meta.url)), store], {
+      env: { ...process.env, BUN_BE_BUN: "1" },
+      stdin: new Blob([JSON.stringify(input)]),
+      stdout: "pipe",
+      stderr: "pipe",
+      killSignal: "SIGKILL",
+      signal: kill,
+    }),
+  );
   const reply = Schema.decodeUnknownOption(Schema.fromJsonString(Reply))(stdout);
   if (Option.isNone(reply)) throw new Error(`sessions query failed: ${stderr.trim().slice(-1000) || "no output"}`);
   if ("error" in reply.value) throw new Error(reply.value.error);
@@ -594,6 +588,7 @@ export default Plugin.define({
           const { content, ...output } = await query(
             { ...input, limit: input.limit ?? (input.query === "list" ? 12 : 20) },
             store,
+            context.sessionID,
             context.signal,
           );
           if (input.query !== "idle") return { output, content };

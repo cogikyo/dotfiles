@@ -68,8 +68,8 @@ For that objective, these dimensions apply **as needed**:
 ## Store
 
 - Use **one batched `execute` script per question**, calling `tools.opencode.sessions` for `{ rows, hidden }`.
-  - Without Code Mode, call the `opencode_sessions` tool directly, in parallel where queries are independent.
-  - Run independent queries with `Promise.allSettled` and report rejected calls' errors.
+  - Without Code Mode, call `opencode_sessions` directly.
+  - For many sessions, pass IDs to one `sql` query via `json_each(?)`; use `Promise.allSettled` only for a few different questions and report rejected calls' errors.
   - Filter locally and return counts, IDs, and short excerpts instead of raw rows.
   - Bound paging loops by a page count and stop when the evidence is enough.
 - Pick sessions first and then read **only their messages**.

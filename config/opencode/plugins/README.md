@@ -2459,9 +2459,16 @@ Saving `roster: { maintainers: [] }` clears the links but keeps an empty roster.
 Use `tools.opencode.sessions` inside `execute` for read-only history, or `opencode_sessions` for agents without `execute`.
 Use `search` for less common Code Mode tools, including host media, worktree and session-move tools.
 Prefer the named queries to raw SQL. `list` filters by update time; text, reasoning and tools filter by creation time.
-The query limit is 1,000 rows and the timeout is 30 seconds.
+Each query can return up to 1,000 rows and has 30 seconds to run once its process starts.
 Code Mode clips strings at 50,000 characters; page `part` with `from` and check `length`.
 The direct tool gives 800-character excerpts. Return short excerpts, IDs and counts within the host's 2,000-line and 50 KiB caps.
+
+For many sessions, use one `sql` query with `WHERE session_id IN (SELECT value FROM json_each(?))` and pass the IDs as one JSON string in `params`.
+Reserve `Promise.allSettled` for a few different questions.
+Up to 4 queries run per session and 8 across the server.
+Counting running and waiting queries together, the tool accepts 32 per session and 128 across the server.
+At either limit it refuses new calls immediately, so wait for earlier calls to finish.
+The plugin cannot limit the work OpenCode does to dispatch each call, even one the plugin refuses.
 
 An assistant item is `<message ID>#<index>` in `session_part.ordinal` order followed by inline `data.content[]`.
 Bare message IDs open non-assistant text. A mail ID opens its whole delivery, including batched letters.
