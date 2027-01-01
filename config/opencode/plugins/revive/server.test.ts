@@ -1,8 +1,9 @@
 import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { CredentialSwitched, SessionExecutionFailed, SessionStepEnded } from "@opencode/client/promise";
 import type { Plugin } from "@opencode/plugin";
 import { mkdirSync, mkdtempSync, rmdirSync, unlinkSync } from "node:fs";
+import { ended } from "./jobs.ts";
 import { attach } from "./server.ts";
 
 const root = "ses_root";
@@ -35,10 +36,11 @@ function simulation() {
   const db = new Database(file);
   db.run(`
     CREATE TABLE session_v2(id TEXT PRIMARY KEY, parent_id, fork_session_id, title, directory, workspace_id,
-      model, agent, metadata, time_archived, revert, idle_outcome, time_suspended, time_compacting, time_busy, time_idle, time_updated);
+      model, agent, metadata, time_archived, revert, idle_outcome, time_suspended, time_compacting, time_busy, time_idle, time_updated, doorbell DEFAULT 0);
     CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id, seq, type, time_created, data, UNIQUE(session_id,seq));
     CREATE TABLE session_part(message_id, ordinal, data);
-    CREATE TABLE session_inbox(session_id);
+    CREATE TABLE session_inbox(session_id, id, type, payload, delivery, wake_on_restart, enqueued_seq, time_created);
+    CREATE TABLE kv(key TEXT PRIMARY KEY, value);
   `);
   const messages = db.query("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)");
   const add = (session: string, seq: number, type: string, data: unknown) =>
@@ -599,7 +601,7 @@ for (const condition of [
   });
 
 for (const statement of [
-  "INSERT INTO session_inbox VALUES ('ses_root')",
+  "INSERT INTO session_inbox(session_id) VALUES ('ses_root')",
   "INSERT INTO session_v2(id,parent_id,time_suspended) VALUES ('child','ses_root',1)",
   "INSERT INTO session_v2(id,title) VALUES ('fork','[REFUSALS] ancestor'); UPDATE session_v2 SET fork_session_id='fork' WHERE id='ses_root'",
   `UPDATE session_message SET data='{"metadata":{"automation":{}}}' WHERE type='user'`,
@@ -641,7 +643,7 @@ for (const change of [
     h.add(root, 6, "user", {});
   },
   () => {
-    h.db.run("INSERT INTO session_inbox VALUES ('ses_root')");
+    h.db.run("INSERT INTO session_inbox(session_id) VALUES ('ses_root')");
   },
   () => {
     h.db.run("UPDATE session_v2 SET model=json_set(model, '$.variant', 'low')");
@@ -660,3 +662,115 @@ for (const change of [
     expect(h.probes).toHaveLength(1);
     expect(h.sent).toHaveLength(0);
   });
+
+const idle = (id: string, parent: string | null, title: string, metadata?: unknown) =>
+  h.db.run(
+    `INSERT INTO session_v2(id, parent_id, title, directory, metadata, idle_outcome, time_busy, time_idle)
+     VALUES (?, ?, ?, ?, ?, 'succeeded', 1, 2)`,
+    [id, parent, title, parent ? "/helper" : "/repo", metadata === undefined ? null : JSON.stringify(metadata)],
+  );
+
+const notice = (session: string, at: number) =>
+  h.db.run("INSERT INTO session_inbox VALUES (?, ?, 'synthetic', ?, 'steer', 0, ?, ?)", [
+    session,
+    `msg_${session}_${at}`,
+    JSON.stringify({ text: "Cancelled: make deploy", metadata: { source: "shell", jobID: `sh_${at}` } }),
+    at,
+    Math.ceil(performance.timeOrigin) + at,
+  ]);
+
+const turn = async (sessionID: string) => {
+  h.db.run("DELETE FROM session_inbox WHERE session_id = ?", [sessionID]);
+  await h.look(sessionID);
+};
+
+describe("job notices left in an idle helper", () => {
+  beforeEach(() => {
+    globalThis.reviveTold?.clear();
+    idle(root, null, "Lead");
+  });
+
+  test("give its idle root one turn that names every affected helper and quotes no job", async () => {
+    idle("ses_a", root, "Build the parser");
+    idle("ses_b", root, "Check the docs");
+    notice("ses_a", 1);
+    notice("ses_b", 2);
+    notice(root, 3);
+    await h.start();
+    expect(h.state.errors).toBe(0);
+    expect(h.sent.map(({ sessionID }) => sessionID)).toEqual([root]);
+    expect(h.sent[0].text).toContain('"Build the parser" (ses_a)');
+    expect(h.sent[0].text).toContain('"Check the docs" (ses_b)');
+    expect(JSON.stringify(h.sent)).not.toContain("make deploy");
+  });
+
+  test("wait while the root is held, then reach it when its next turn ends", async () => {
+    await h.start();
+    idle("ses_a", root, "Build the parser");
+    notice("ses_a", 1);
+    h.state.permission = true;
+    await h.look("ses_a", ended);
+    await turn(root);
+    expect(h.sent).toHaveLength(0);
+    h.state.permission = false;
+    await h.look("ses_a");
+    expect(h.sent).toHaveLength(0);
+    await turn(root);
+    expect(h.sent.map(({ sessionID }) => sessionID)).toEqual([root]);
+  });
+
+  test("never repeat after later turns or a reload, while a late one still gets through", async () => {
+    idle("ses_a", root, "Build the parser");
+    idle("ses_b", root, "Check the docs");
+    notice("ses_a", 1);
+    notice("ses_a", 2);
+    await h.start();
+    await turn(root);
+    h.db.run("DELETE FROM session_inbox WHERE id = 'msg_ses_a_2'");
+    await turn(root);
+    await h.close();
+    const reloaded = h.connect();
+    await reloaded.start();
+    expect(h.sent).toHaveLength(1);
+    notice("ses_b", 3);
+    await reloaded.look("ses_b", ended);
+    expect(h.sent).toHaveLength(2);
+    expect(h.sent[1].text).toContain("ses_b");
+    expect(h.sent[1].text).not.toContain("ses_a");
+  });
+
+  for (const [reason, change] of [
+    ["Code Mode", `metadata='{"codemodeAgent":{"childID":"ses_a","structured":false}}'`],
+    ["closed", `metadata='{"closed":true}'`],
+    ["interrupted", "idle_outcome='interrupted'"],
+    ["about to run", "doorbell=1"],
+    ["nested", "parent_id='ses_b'"],
+  ])
+    test(`stay quiet for a helper that is ${reason}`, async () => {
+      idle("ses_a", root, "Build the parser");
+      idle("ses_b", root, "Check the docs");
+      notice("ses_a", 1);
+      h.db.run(`UPDATE session_v2 SET ${change} WHERE id='ses_a'`);
+      await h.start();
+      await h.look("ses_a", ended);
+      await turn(root);
+      expect(h.sent).toHaveLength(0);
+      expect(h.state.errors).toBe(0);
+    });
+
+  test("stay quiet for an automation run, which reports to no one", async () => {
+    idle("ses_aut_1", root, "Nightly check");
+    notice("ses_aut_1", 1);
+    await h.start();
+    await h.look("ses_aut_1", ended);
+    expect(h.sent).toHaveLength(0);
+    expect(h.state.errors).toBe(0);
+  });
+
+  test("count a helper whose Code Mode marker was inherited from its parent", async () => {
+    idle("ses_a", root, "Build the parser", { codemodeAgent: { childID: "ses_other", structured: false } });
+    notice("ses_a", 1);
+    await h.start();
+    expect(h.sent).toHaveLength(1);
+  });
+});

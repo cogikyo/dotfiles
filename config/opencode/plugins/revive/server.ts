@@ -6,7 +6,7 @@ import { survey } from "../anthropic/pool.ts";
 import { located } from "../mail/store.ts";
 import { api as openai } from "../openai/rpc.ts";
 import { Failure, free, inspect, started } from "./guard.ts";
-import { tell, type Unheard, waiting } from "./jobs.ts";
+import { ended, type Root, tell, waiting } from "./jobs.ts";
 
 const types = ["session.execution.failed", "credential.switched", "session.step.ended"] as const;
 type Event = Extract<OpenCodeEvent, { type: (typeof types)[number] }> | { type: "claude.recovered"; created: number };
@@ -38,7 +38,7 @@ type Owner = {
   ledger?: Ledger;
   switched: number;
   searched?: boolean;
-  /** Sessions with a job notice whose folder isn't ready. They can move or get another notice, so look them up again. */
+  /** Roots with a job notice to hear about whose folder isn't ready. They can move or get another notice, so look them up again. */
   jobs?: Set<string>;
 };
 
@@ -310,14 +310,14 @@ export function attach(ctx: Plugin.Context, file: string, fail: Fail) {
     if (!owner.listeners.size) owners.delete(file);
   };
   const jobs = (owner.jobs ??= new Set<string>());
-  const deliver = async (item: Unheard) => {
+  const deliver = async (item: Root) => {
     const target = [...owner.listeners].findLast((other) => home(other, item));
     if (target?.ready) return tell(target.ctx, file, item.sessionID);
     jobs.add(item.sessionID);
     // Listing forms loads the folder, which then takes its own sessions.
     if (!target) await ctx.session.form.list({ sessionID: item.sessionID });
   };
-  const report = async (find: () => Unheard[]) => {
+  const report = async (find: () => Root[]) => {
     const failed = () => {
       if (!controller.signal.aborted) fail("job report");
     };
@@ -343,8 +343,8 @@ export function attach(ctx: Plugin.Context, file: string, fail: Fail) {
       });
     });
   // Every folder hears every event, so only the first one looks.
-  const look = async (sessionID: string) => {
-    if (owner.listeners.values().next().value === listener) await report(() => waiting(file, sessionID));
+  const look = async (sessionID: string, find: (file: string, sessionID: string) => Root[] = waiting) => {
+    if (owner.listeners.values().next().value === listener) await report(() => find(file, sessionID));
   };
   return { receive, start, look, close, signal: controller.signal };
 }
@@ -362,7 +362,13 @@ export default Plugin.define({
     const { signal, receive, start, look, close } = attach(ctx, file, fail);
     const { directory, workspaceID } = ctx.location;
     const watch = async () => {
-      const watched = [...types, "plugin.updated", "session.inbox.enqueued", "session.moved"] as const;
+      const watched = [
+        ...types,
+        "plugin.updated",
+        "session.inbox.enqueued",
+        "session.moved",
+        "session.execution.succeeded",
+      ] as const;
       for await (const event of ctx.event.subscribe({ types: [...watched], signal })) {
         if (event.type === "plugin.updated") {
           // The checks call other plugins, so a folder reports nothing until it has loaded them all.
@@ -370,11 +376,12 @@ export default Plugin.define({
           if (!location || (location.directory === directory && location.workspaceID === workspaceID)) void start();
         } else if (event.type === "session.inbox.enqueued") {
           const { item, sessionID } = event.data;
-          if (item.type === "synthetic" && item.payload.metadata?.jobID) void look(sessionID);
+          if (item.type === "synthetic" && item.payload.metadata?.jobID) void look(sessionID, ended);
         } else if (event.type === "session.moved") {
           // Its old folder may never have loaded, so its new one takes over.
           void look(event.data.sessionID);
-        } else void receive(event);
+        } else if (event.type === "session.execution.succeeded") void look(event.data.sessionID);
+        else void receive(event);
       }
     };
     watch().catch(() => {

@@ -2906,14 +2906,18 @@ The notice grants no approval and tells Collab to check what already happened be
 ### Jobs cut off by a restart
 
 If the server dies during a background job, the next server leaves the job's notice in the session's inbox without starting a turn.
-`revive/jobs.ts` then starts one turn for an idle root session, so it learns that the job ended.
-That turn covers all of the session's notices from the restart, and no job gets a second one.
-One folder searches for these notices at startup, and after that looks only at the session whose job just ended.
+`revive/jobs.ts` then starts one turn for an idle root session, covering its own notices and naming each idle helper that has one.
+It never starts a helper or quotes its notice, which stays unread until the helper next runs.
+No notice is reported twice, and one that arrives after that turn starts gets a follow-up turn.
+One folder searches for these notices at startup, and after that looks only at a root when a job in it or its helper ends, or its own turn does.
 Each folder tells its own sessions, because no other folder can see their permission prompts, and one that isn't loaded gets loaded first.
 
-Sessions that are parked, stopped, closed, archived or run by an automation stay as they are.
-So do sessions with other input or a [question card](#question-cards) notice waiting, an open form or permission prompt, a staged undo, an active or paused goal, or a ready `you` step.
-Their notices wait for the next turn, as do any from before the current server started.
+Roots that are parked, stopped, closed, archived or run by an automation stay as they are.
+So do roots with other input or a [question card](#question-cards) notice waiting, an open form or permission prompt, a staged undo, an active or paused goal, or a ready `you` step.
+They are checked again after their next turn.
+
+Notices from before the current server started don't start a turn.
+Neither do those in Code Mode helpers, automation runs, helpers of helpers, or helpers that are closed, archived, hidden, interrupted, failed or have a staged undo.
 
 ### Project Snooze
 
