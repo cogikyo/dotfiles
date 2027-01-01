@@ -1792,6 +1792,10 @@ The plugin puts standalone `agy` commands such as `/goal` and `/plan` in backtic
 `agy/cli.ts` strips `GOOGLE_`, `GEMINI_`, `GCLOUD_`, `CLOUDSDK_`, and `AGY_` variables, and a turn fails unless the agent reports a paid Google AI plan: Plus, Pro, or Ultra.
 The agent reports no plan when Google's plan request fails; OpenCode then retries the turn up to 3 times, each in a new `agy` process, and no model runs until a paid plan is confirmed.
 `usage/agy.ts` reads the shared 5-hour and weekly windows from `agy usage --json`, and a lane launch fails and lists open pools when either window is capped.
+It signs in through the user's own `~/.gemini`, so healthy usage doesn't prove that turns can sign in.
+
+After one keyring answer slower than 5 seconds, `agy` writes `antigravity-cli/cache/antigravity-keyring-unavailable` in the profile and ignores the saved login for an hour.
+Turns fail with `Authentication required` while that file remains, so each start deletes it and a retry can sign in once the keyring responds.
 
 ### Stalls and retries
 

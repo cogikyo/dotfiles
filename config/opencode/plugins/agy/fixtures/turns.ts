@@ -1,6 +1,7 @@
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { LanguageModelV3Prompt, LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import { profile } from "../cli.ts";
 import { Agy, type Setup } from "../model.ts";
 import { Session, type Usage } from "../session.ts";
 import { turns, type Turn } from "../turn.ts";
@@ -280,6 +281,15 @@ async function double() {
   };
 }
 
+async function keyring() {
+  const id = lane("keyring");
+  const cache = path.join(profile, "antigravity-cli", "cache");
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(path.join(cache, "antigravity-keyring-unavailable"), new Date().toISOString());
+  const message = { role: "user" as const, content: [{ type: "text" as const, text: "hello" }] };
+  return shown(await step(agent(id, "park"), id, [system, message]));
+}
+
 const results = {
   live: await live(),
   accounting: await accounting(),
@@ -287,6 +297,7 @@ const results = {
   reverse: await reverse(),
   settle: await settle(),
   double: await double(),
+  keyring: await keyring(),
 };
 console.log(JSON.stringify(results));
 process.exit(0);

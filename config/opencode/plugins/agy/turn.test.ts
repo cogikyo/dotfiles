@@ -100,4 +100,8 @@ describe("agy turn", () => {
       repeat: "OpenCode approved no pending `workflow` call",
     });
   });
+
+  test("signs in on the next turn after a slow keyring", () => {
+    expect(results.keyring).toEqual({ text: expect.stringContaining("hello"), calls: [], finish: "stop" });
+  });
 });

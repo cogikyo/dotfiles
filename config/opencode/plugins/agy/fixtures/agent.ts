@@ -1,5 +1,6 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { spawn } from "node:child_process";
+import path from "node:path";
 
 type Message = { id?: number; method?: string; params?: Record<string, unknown>; result?: unknown };
 type Server = { command: string; args: string[]; env: { name: string; value: string }[] };
@@ -8,6 +9,8 @@ type Called = { content?: { text?: string }[] };
 const mode = process.env.TURN_FAKE_MODE ?? "park";
 const log = process.env.TURN_FAKE_LOG ?? "";
 const args = { check: [1] };
+const profile = process.argv[process.argv.indexOf("--gemini-dir") + 1];
+const skip = path.join(profile, "antigravity-cli", "cache", "antigravity-keyring-unavailable");
 
 let server: Server | undefined;
 let cancel: (() => void) | undefined;
@@ -148,6 +151,7 @@ async function handle(message: Message) {
   if (method === "initialize")
     return send({ id, result: { agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } } });
   if (method === "session/new" || method === "session/resume") {
+    if (existsSync(skip)) return send({ id, error: { code: -32000, message: "Authentication required" } });
     server = (params.mcpServers as Server[] | undefined)?.[0];
     const sessionId = method === "session/new" ? `fake-${process.pid}` : String(params.sessionId);
     if (method === "session/resume") note("resume", sessionId);

@@ -97,6 +97,8 @@ const paid = /^Google AI (Plus|Pro|Ultra)\b/;
 const settings = join(profile, "antigravity-cli", "settings.json");
 const strict = `${JSON.stringify({ toolPermission: "strict" })}\n`;
 const hooks = join(profile, "config", "hooks.json");
+// One slow keyring answer makes agy write this file and ignore the saved login for an hour.
+const skip = join(profile, "antigravity-cli", "cache", "antigravity-keyring-unavailable");
 const limits = join(import.meta.dir, "..", "limit");
 const grace = 5_000;
 // Healthy turns almost never go silent this long; Google has accepted the request and won't answer it.
@@ -188,6 +190,7 @@ export class Session {
     };
     await enforce(settings, strict);
     await enforce(hooks, `${JSON.stringify({ opencode })}\n`);
+    await rm(skip, { force: true });
     let session: Session | undefined;
     const hold = <T>(work: () => Promise<T>) => (session ? session.hold(work) : work());
     const bridge = await Bridge.open(
