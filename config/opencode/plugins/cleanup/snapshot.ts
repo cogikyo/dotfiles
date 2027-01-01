@@ -24,7 +24,10 @@ import {
   hash,
   identity,
   invoke,
+  oid as objectID,
+  patchIds,
   raw as bytes,
+  ref,
   stamp,
   text,
   type Target,
@@ -34,8 +37,9 @@ type Item = { name: string; kind: "file" | "link" | "dir"; mode: number; object?
 const sensitive =
   /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.ssh|id_(?:rsa|ed25519)|(?:auth|credentials?|secrets?)(?:\.(?:ya?ml|json|toml|txt|env))?|[^/]+\.(?:pem|key|p12|pfx|jks|kdbx))$/iu;
 const publicName = /(?:^|\/)(?:credentials\.json|(?![^/]*(?:private|secret|key))[^/]+\.pem)$/iu;
-const secret =
-  /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|(?:^|\n|[{,])\s*["']?[\w-]*(?:password|api[_-]?key|secret|token)["']?\s*[:=]\s*["']?[^\s"']{6}|(?:ghp_|github_pat_|sk-)[\w-]{24,}/iu;
+const secret = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|(?:ghp_|github_pat_|sk-)[\w-]{24,}/iu;
+const assignment =
+  /(?:^|\n|[{,])\s*["']?[\w-]*(?:password|api[_-]?key|secret|token)["']?\s*(?::?=|:)\s*["'`]?[^\s"'`]{6}/iu;
 const pemData = /[a-z0-9+/]{64}|-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/iu;
 const keySource = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -54,8 +58,26 @@ function content(file: string, kind: Item["kind"]) {
   return kind === "link" ? Buffer.from(unicode(file)) : readFileSync(file);
 }
 
+const goParts =
+  /(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|`[^`]*(?:`|$)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|\b[a-zA-Z_]\w*[ \t]*:=?[ \t]*[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*(?=[ \t]*[,}(])/gu;
+
+function exposed(raw: string, name = "") {
+  if (secret.test(raw)) return true;
+  if (name.endsWith(".css")) raw = raw.replace(/--[\w-]+\s*:\s*var\(\s*--[\w-]+\s*(?=\)\s*(?:[;}]|$))/gu, "");
+  if (name.endsWith(".go")) {
+    let embedded = false;
+    raw = raw.replace(goParts, (part, literal) => {
+      if (!literal) return "";
+      embedded ||= assignment.test(part.slice(part.startsWith("/") ? 2 : 1));
+      return part;
+    });
+    if (embedded) return true;
+  }
+  return assignment.test(raw);
+}
+
 function safeManifest(raw: string) {
-  if (!secret.test(raw)) return true;
+  if (!exposed(raw)) return true;
   if (pemData.test(raw)) return false;
   let manifest;
   try {
@@ -67,7 +89,7 @@ function safeManifest(raw: string) {
   const space = raw.includes("\n") ? 2 : undefined;
   if (JSON.stringify(manifest, null, space) !== raw) return false;
   for (const item of manifest.credentials) if (Option.isSome(keySource(item?.source))) item.source.prefix = [];
-  return !secret.test(JSON.stringify(manifest, null, space));
+  return !exposed(JSON.stringify(manifest, null, space));
 }
 
 type Tracked = { name: string; oid: string; stat: string };
@@ -77,14 +99,14 @@ function fileStat(file: string) {
   return [s.ctimeNs, s.mtimeNs, s.ino & 0xffffffffn, s.size].join(":");
 }
 
-function walk(root: string, trusted: Tracked[], restored = false) {
+function walk(root: string, trusted: Tracked[], caches: string[] = [], restored = false) {
   stamp(root);
   const items: Item[] = [];
   const clocks: string[] = [];
   const hidden = screen();
   const device = lstatSync(root).dev;
   let latest = lstatSync(root).ctimeMs;
-  function visit(dir: string) {
+  function visit(dir: string, disposable = false) {
     const names = readdirSync(path.join(root, dir), { encoding: "buffer" }).map(decode).toSorted();
     check(!names.includes("HEAD") || !names.includes("objects"), `Possible nested repository: ${dir}`);
     for (const part of names) {
@@ -102,9 +124,15 @@ function walk(root: string, trusted: Tracked[], restored = false) {
       latest = Math.max(latest, stat.ctimeMs, stat.mtimeMs);
       if (kind === "dir") {
         check((mode & 0o700) === 0o700, `Locked directory: ${name}`);
-        items.push({ name, mode, kind });
-        visit(name);
+        const skip = disposable || caches.includes(name);
+        if (!skip) items.push({ name, mode, kind });
+        visit(name, skip);
       } else {
+        if (disposable) {
+          check(!sensitive.test(name), `Potentially sensitive cache file: ${name}`);
+          check(kind === "link" || stat.isFile(), `Special cache file: ${name}`);
+          continue;
+        }
         check((kind === "link" || stat.isFile()) && stat.nlink === 1, `Special or linked file: ${name}`);
         check(stat.size < 256 * 1024 * 1024, `Large file: ${name}`);
         if (sensitive.test(name)) {
@@ -146,15 +174,23 @@ function changes(a: Map<string, Version>, b: Map<string, Version>) {
   return [...new Set([...a.keys(), ...b.keys()])].filter((name) => different(a.get(name), b.get(name))).toSorted();
 }
 
-async function ignored(target: Target, staged: Map<string, Version>) {
+async function ignored(target: Target, head: Map<string, Version>, staged: Map<string, Version>) {
   const { repo, checkout } = target;
   check(checkout, "Missing checkout.");
-  const raw = await git(checkout, "ls-files", "--others", "--ignored", "--exclude-standard", "-z");
-  const generated = new Set(entries(raw));
+  const args = ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"];
+  const dirs = entries(await git(checkout, ...args, "--directory")).filter((name) => name.endsWith("/"));
+  const caches = dirs.filter(
+    (name) =>
+      /(?:^|\/)(?:node_modules|\.ruff_cache)\/$/u.test(name) && !head.keys().some((file) => file.startsWith(name)),
+  );
+  const generated = new Set(
+    entries(await git(checkout, ...args)).filter((name) => !caches.some((dir) => name.startsWith(dir))),
+  );
   const hidden = screen();
   for (const name of generated) {
     const file = path.join(checkout, name);
     check(!hidden(file), "A protected ignored path needs review.");
+    check(!sensitive.test(name), `Potentially sensitive ignored file: ${name}`);
     if (
       path.basename(name) === "node_modules" &&
       lstatSync(file).isSymbolicLink() &&
@@ -171,13 +207,12 @@ async function ignored(target: Target, staged: Map<string, Version>) {
       `Unclassified ignored data: ${name}`,
     );
   }
-  const dirs = await git(checkout, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z");
-  for (const name of entries(dirs))
+  for (const name of dirs)
     check(
-      !name.endsWith("/") || [...generated].some((part) => part.startsWith(name)),
+      caches.some((dir) => name.startsWith(dir)) || [...generated].some((part) => part.startsWith(name)),
       `Unknown ignored directory: ${name}`,
     );
-  return generated;
+  return { generated, caches: caches.map((name) => name.slice(0, -1)) };
 }
 
 export const index = (dir: string) => git(dir, "ls-files", "--stage", "-z");
@@ -185,12 +220,12 @@ export const undo = (dir: string) => git(dir, "ls-files", "--resolve-undo", "-z"
 type Work = NonNullable<Snapshot["copy"]>;
 
 export function unchanged(dir: string, copy: Work) {
-  const { items, clocks } = walk(dir, copy.trusted);
+  const { items, clocks } = walk(dir, copy.trusted, copy.caches);
   return digest(items) === copy.disk && clocks === copy.clocks;
 }
 
 export function saveDisk(from: string, dir: string, copy: Work) {
-  const { items } = walk(from, copy.trusted);
+  const { items } = walk(from, copy.trusted, copy.caches);
   check(digest(items) === copy.disk, "Disk image changed.");
   writeFileSync(`${dir}/tree.json`, JSON.stringify(items), { flag: "wx", mode: 0o600 });
   const delta = new Set([...copy.edits, ...copy.untracked, ...copy.generated]);
@@ -221,7 +256,26 @@ export async function restoreDisk(dir: string, to: string, copy: Work) {
   }
   if (tracked.length) await invoke(to, ["checkout-index", "-z", "--stdin"], `${tracked.join("\0")}\0`);
   for (const { name, kind, mode } of items) if (kind !== "link") chmodSync(path.join(to, name), mode);
-  check(digest(walk(to, copy.trusted, true).items) === copy.disk, "Disk bytes or modes did not restore.");
+  check(digest(walk(to, copy.trusted, [], true).items) === copy.disk, "Disk bytes or modes did not restore.");
+}
+
+async function checkBlobs(dir: string, checked: { oid: string; name: string }[]) {
+  if (!checked.length) return;
+  const output = await bytes(dir, ["cat-file", "--batch"], `${checked.map(({ oid }) => oid).join("\n")}\n`);
+  let start = 0;
+  for (const { oid, name } of checked) {
+    const end = output.indexOf(10, start);
+    const [id, kind, size] = output.toString("ascii", start, end).split(" ");
+    check(id === oid && kind === "blob" && /^\d+$/u.test(size), "Incomplete Git content.");
+    start = end + 1 + Number(size);
+    check(output[start] === 10, "Truncated Git content.");
+    const data = output.toString("utf8", end + 1, start);
+    check(
+      name === "credentials.json" ? safeManifest(data.replace(/\n$/u, "")) : !exposed(data, name),
+      `Potential secret: ${name}`,
+    );
+    start++;
+  }
 }
 
 async function working(target: Target, admin: string, tip: string) {
@@ -254,17 +308,17 @@ async function working(target: Target, admin: string, tip: string) {
   const undoBlobs = entries(resolved).map((line) => {
     const match = /^(?:100644|100755|120000) ([0-9a-f]{40}) [123]\t(.+)$/su.exec(line);
     check(match && !sensitive.test(match[2]), "Unsupported resolve-undo state.");
-    return match[1];
+    return { oid: match[1], name: match[2] };
   });
-  const generated = await ignored(target, staged);
-  const { items, latest, clocks } = walk(dir, trusted);
+  const { generated, caches } = await ignored(target, head, staged);
+  const { items, latest, clocks } = walk(dir, trusted, caches);
   const work = new Map<string, Version>();
   for (const { name, kind, object, mode } of items) {
     if (!object || generated.has(name)) continue;
     const version = { mode: kind === "link" ? "120000" : mode & 0o111 ? "100755" : "100644", oid: object };
     if (different(head.get(name), version)) {
       check(!sensitive.test(name), `Check sensitive disk path: ${name}`);
-      check(!secret.test(content(path.join(dir, name), kind).toString("utf8")), `Potential secret: ${name}`);
+      check(!exposed(content(path.join(dir, name), kind).toString("utf8"), name), `Potential secret: ${name}`);
     }
     work.set(name, version);
   }
@@ -274,17 +328,10 @@ async function working(target: Target, admin: string, tip: string) {
   const blobs = added.flatMap((name) => {
     const entry = staged.get(name);
     check(!sensitive.test(name), `Check potentially sensitive staged path: ${name}`);
-    return entry ? [entry.oid] : [];
+    return entry ? [{ oid: entry.oid, name }] : [];
   });
-  const pins = [...new Set([...blobs, ...undoBlobs])];
-  const manifest = trusted.find(({ name }) => name === "credentials.json");
-  if (manifest)
-    check(safeManifest(await git(dir, "cat-file", "blob", manifest.oid)), "Potential secret in tracked content.");
-  const checked = [...pins, ...trusted.filter((entry) => entry !== manifest).map(({ oid }) => oid)];
-  if (checked.length) {
-    const stagedBytes = await bytes(dir, ["cat-file", "--batch"], `${checked.join("\n")}\n`);
-    check(!secret.test(stagedBytes.toString("utf8")), "Potential secret in tracked content.");
-  }
+  const pins = [...blobs, ...undoBlobs];
+  await checkBlobs(dir, [...pins, ...trusted]);
   check(hash(readFileSync(indexPath)) === original, "Index changed during inspection.");
   return {
     index: original,
@@ -293,7 +340,8 @@ async function working(target: Target, admin: string, tip: string) {
     trusted,
     disk: digest(items),
     clocks,
-    blobs: pins,
+    blobs: [...new Set(pins.map(({ oid }) => oid))],
+    caches,
     latest: Math.max(latest, added.length ? lstatSync(indexPath).mtimeMs : 0),
     staged: added,
     edits,
@@ -304,6 +352,65 @@ async function working(target: Target, admin: string, tip: string) {
 
 export function edited(copy?: Awaited<ReturnType<typeof working>>) {
   return !!(copy?.staged.length || copy?.edits.length || copy?.untracked.length);
+}
+
+async function comparison(repo: string, ...args: string[]) {
+  try {
+    return await git(repo, ...args);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === 1) return;
+    throw error;
+  }
+}
+
+async function history(repo: string, tip: string, retained: string) {
+  const unique = (await git(repo, "rev-list", tip, "--not", retained)).split("\n").filter(Boolean);
+  const base = unique.length ? await comparison(repo, "merge-base", retained, tip) : undefined;
+  return { tip, retained, unique, base };
+}
+
+type History = Awaited<ReturnType<typeof history>>;
+
+async function landed(repo: string, { tip, retained, unique, base }: History) {
+  if (!unique.length) return true;
+  if (!base || base === retained) return false;
+  if (!(await git(repo, "rev-list", "--merges", "-1", `${retained}..${tip}`))) {
+    const branch = await patchIds(repo, unique);
+    if (unique.every((commit) => branch.has(commit))) {
+      const commits = (await git(repo, "rev-list", "--no-merges", `${base}..${retained}`)).split("\n").filter(Boolean);
+      const upstream = new Set((await patchIds(repo, commits)).values());
+      if (branch.values().every((patch) => upstream.has(patch))) return true;
+    }
+  }
+  const [before, after] = (await git(repo, "rev-parse", `${base}^{tree}`, `${tip}^{tree}`)).split("\n");
+  if (before === after) return false;
+  const tree = await comparison(repo, "merge-tree", "--write-tree", "--no-messages", retained, tip);
+  return !!tree && tree === (await git(repo, "rev-parse", `${retained}^{tree}`));
+}
+
+const defaults = [ref("master"), ref("main"), "refs/remotes/origin/master", "refs/remotes/origin/main"];
+
+async function landing(repo: string, main: string, primary: History) {
+  if (await landed(repo, primary)) return { name: ref(main), history: primary };
+  const refs = await git(
+    repo,
+    "for-each-ref",
+    "--format=%(refname) %(objectname) %(objecttype) %(symref)",
+    ...defaults,
+  );
+  const candidates = new Map<string, string>();
+  for (const row of refs.split("\n")) {
+    const [name, id, kind, symbolic] = row.split(" ");
+    if (!symbolic && kind === "commit" && objectID.test(id)) candidates.set(name, id);
+  }
+  const seen = new Set([primary.retained]);
+  for (const name of defaults) {
+    const id = candidates.get(name);
+    if (!id || seen.has(id) || name === ref(main)) continue;
+    seen.add(id);
+    const other = await history(repo, primary.tip, id);
+    if (await landed(repo, other)) return { name, history: other };
+  }
 }
 
 export async function snapshot(target: Target) {
@@ -318,19 +425,40 @@ export async function snapshot(target: Target) {
         `Check sensitive or nested branch content: ${name}`,
       );
   }
-  const unique = (await git(target.repo, "rev-list", tip, "--not", retained)).split("\n").filter(Boolean);
+  const primary = await history(target.repo, tip, retained);
+  const proof = edited(copy) ? undefined : await landing(target.repo, current.main, primary);
+  const { unique, base } = proof?.history ?? primary;
   const committed = unique.length
     ? entries(
-        await git(target.repo, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", `${retained}...${tip}`),
+        await git(
+          target.repo,
+          "diff",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--no-renames",
+          "--name-only",
+          "-z",
+          base || retained,
+          tip,
+        ),
       )
     : [];
   check(
     !committed.some((name) => sensitive.test(name) || path.basename(name) === ".gitmodules"),
     "Check sensitive or nested committed changes.",
   );
-  const merged = !unique.length && !edited(copy);
   check(digest(current) === digest(await identity(target)), "Checkout or branch changed during inspection.");
-  return { ...current, copy, merged, unique, committed };
+  const mergedRef = proof?.name;
+  const mergedOid = proof?.history.retained;
+  if (mergedRef && mergedRef !== ref(current.main))
+    check(
+      (await git(target.repo, "rev-parse", "--verify", mergedRef)) === mergedOid,
+      "Landing ref changed during inspection.",
+    );
+  return { ...current, copy, merged: !!proof, mergedRef, mergedOid, unique, committed };
 }
 
 export type Snapshot = Awaited<ReturnType<typeof snapshot>>;
+
+export const mergedInto = (snap: Snapshot) =>
+  `merged into ${(snap.mergedRef ?? ref(snap.main)).replace(/^refs\/(?:heads|remotes)\//u, "")}`;

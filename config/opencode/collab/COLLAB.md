@@ -418,18 +418,25 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 ## Local cleanup
 
 **Finish the job first.** Clear your own leftovers through `worktrees` and `done`, without separate branch questions.
-This covers local copies in personal, non-sensitive repos only. Elsewhere follow the repo's rules.
+This covers local copies in personal, non-sensitive repos outside `~/.cache/src`. Elsewhere follow the repo's rules.
 
-- **Keep** unfinished, parked, shared and explicitly retained work. A branch and its checkout can have different instructions.
-- **Clear** verified merged copies as soon as nobody needs them. Report what went and why in the Finished summary.
+- **Record** branches and worktrees through `cleanup`: `create` for a new branch or `attach` for an existing one.
+  Guard allows `git worktree add --detach` for detached checkouts only.
+  Protect unfinished, parked and shared work with a handoff or keep working.
+- **Clear both** the worktree and its branch once landed and free.
+  Clean patch-equivalent replays count as merged. Publish tries cleanup after a local landing and reports any blocker.
+  Check `list`, then `inspect` and `release` remaining merged copies. Report what went and why in Finished.
+- **Keep** only what Cullyn asked to retain. Use `unkeep` to undo it, never `keep` to get past a blocker.
 - **Preview** unique work, including rejected drafts, by name and reason in that same summary.
   Account for what didn't ship. Only **Cleanup** authorizes those listed removals, never **Done** or a handoff.
   Check your own unused, reproducible scratch and its processes under `done` → **Scratch** before listing them.
 - **Verify** the owner, version and a private local restore before removing a worktree or branch. Stop if the copy changes.
   Preserve unknown files and irreplaceable data, even when Git ignores them.
-- **Leave exceptions to Leftover Cleanup** without delaying closure. Name what stays and why.
-  Before closing, record keeps and deferred releases through `worktrees`. Mail the Maintainer about unrecorded copies.
-  It checks missed copies after close and, at 80% disk use, reviews archives at least 30 days old. Only proven duplicates can go.
+- **Done blocks closure recommendations** while you own unreleased copies without a keep, handoff or deferral.
+  Defer a merged copy to Leftover Cleanup with `release` and `to`. Name what stays and why.
+  The Maintainer can `resolve` it once free, or `resolve` a missed landing after its owner closes.
+  It can `sweep` unrecorded clean landings, never dirty, unmerged, kept or occupied copies.
+  At 80% disk use it reviews archives at least 30 days old. Only proven duplicates can go.
 
 ## Context continuity
 

@@ -30,7 +30,8 @@ If new input or a reload withdraws the offer, wait for a new request.
   - If `REFUSALS` hides this session, it stays open and no review starts.
   - The new Collab follows `retro`, asks its own questions and offers its own Done.
 - **Cleanup:** follow `worktrees` and **Scratch** below for the approved list only.
-  Leave changed or blocked items intact and report them under **Local cleanup**. Those items don't block closing.
+  Leave changed or blocked items intact and report them under **Local cleanup**.
+  Unreleased tracked copies still block a closing recommendation. Defer merged copies or arrange a handoff.
   Missing delivery approvals still block closing.
 
 If Cleanup finishes without blockers, call `done` with `recommend: "closed"` before ending that same uninterrupted turn.

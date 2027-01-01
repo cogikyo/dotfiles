@@ -49,11 +49,13 @@ When a task uses more than one linked checkout, track all of them so delivery ac
 1. Read the repository's placement and setup rules before choosing a destination.
 2. Confirm the existing branch, or the new branch name and explicit starting ref; do not assume the current HEAD is the intended base.
 3. Check that the branch is not already attached and the destination is unused, and verify the parent directory before creating any missing directories.
-4. Use `cleanup` in repos covered by **Local cleanup** in `COLLAB.md`. Direct Git and the native worktree tool don't record ownership.
+4. Use `cleanup` to create or attach branches in repos covered by **Local cleanup** in `COLLAB.md`.
+   Guard allows `git worktree add --detach` for a detached checkout but blocks other raw and native worktree creation there.
 
 Pass the absolute main `repo`, local `branch`, full `base` commit ID and absolute `checkout` path.
 Use `action: "create"` for a new branch, omitting `checkout` for a branch alone.
 Use `action: "attach"` with the existing tip as `base` for an existing branch.
+Both actions release the branch and checkout together by default.
 
 For excluded repos, run the approved Git form in the main checkout:
 `git worktree add -- "$path" "$branch"` to attach, `git worktree add -b "$branch" -- "$path" "$base"` to create, or `git branch -- "$branch" "$base"` for a branch alone.
@@ -103,30 +105,49 @@ If you're in the worktree, move back to the main checkout first with `tools.open
 
 **As a visitor**, sign off only when your whole tree has finished with the recorded checkout.
 Tracked file and shell calls block cleanup while running. A completed read leaves no claim and cannot clear earlier use.
+For a tracked clean merged copy, completed visits no longer block removal.
+For unique work, a write or uncertain command can block removal until sign-off or closure.
 After a build, write or uncertain command, move your sessions out and wait for your lanes, jobs and checkout processes to finish.
 In a new message, call `cleanup` with `action: "leave"` and the absolute `checkout` path.
 Only the visiting root can sign off, never a lane, owner, creator of a registered older copy or pending handoff recipient.
-If the owner deferred a release to you, you can still `leave` your own visit before `resolve`.
 This ends only that root's recorded use. It removes nothing and grants no release. Later use blocks again.
+
+**Release both the branch and checkout** after landing.
+Cleanup checks the main checkout's branch first, then any local `master`, `main`, `origin/master` and `origin/main` refs.
+Fetch first and check `mergedRef` and `mergedOid` in `inspect`, especially when the main checkout runs `preview`.
+Cleanup accepts clean copies by ancestry or by matching every patch on a linear branch, including whitespace.
+A conflict-free merge that leaves the target tree unchanged also counts if the branch changed the tree since the merge base.
+Publish tries this automatically after a local dotfiles landing. Check its note and `list` for anything left.
+Done refuses a closing recommendation while an owned copy lacks a release, handoff or explicit keep.
 
 In covered repos, use `cleanup` actions by copy `id`, not direct removal commands:
 
-- `list` finds your copies. `keep` takes `what`: `branch`, `checkout` or `both`.
+- `keep` only what Cullyn asked to retain, never as a fallback for an error.
+  `keep` and `unkeep` take `what`: `branch`, `checkout` or `both`. Keeping only the branch still requires releasing the checkout.
 - `handoff` takes the receiving root ID in `to`. The recipient must `accept` the unchanged copy.
 - `inspect` returns the `snapshot` for `release`. **Release removes merged copies immediately.**
+  Omit `branch` except on a registered older release of both.
   To defer a merged copy, pass the Leftover Cleanup Maintainer's session ID in `to`.
-  Only that Maintainer can `resolve` it after you close. `cancel` withdraws a pending handoff or deferred release.
+  That Maintainer can `resolve` it as soon as it's free. `cancel` withdraws a pending handoff or deferred release.
 - When replacing or rejecting a draft, say why after the last edit. Name its absolute checkout path or its branch and short commit ID on that line.
   For unique work, pass that message ID in `decision` and the full decision line in `reason`. Find it with a `sessions` text query.
   If the record is unclear or a later instruction changed it, leave the copy in place.
-  Put `preview` on its own line in `done.summary`, unchanged, without a bullet or indent.
+  Use `recommend: "cleanup"` with `preview` on its own line in `done.summary`, unchanged, without a bullet or indent.
   Only `apply` in the confirmed Cleanup turn can remove it.
 
-Leave blocked copies in place. A visitor must sign off or close with nothing still active.
-Wait for active lanes in any tree that used the checkout, even after sign-off, closure or handoff.
-Do not infer this from age, idleness, parking, role, mail or a clean merge.
+Leave blocked copies in place and name the blocker.
+Wait for unfinished calls, open sessions in the checkout and checkout processes to clear.
+For unique work, also wait for active lanes in any tree that used it, even after sign-off, closure or handoff.
 Report the result and verify the remaining branches, worktrees and status.
 For recovery, see [Local cleanup](../../../plugins/README.md#local-cleanup).
+
+**Leftover Cleanup:** An active Maintainer may `resolve` a clean merged copy by `id` after its unheld owner closes, even without a deferral.
+Under those conditions, use `unkeep` only when you verify that the owner added the keep because cleanup failed.
+Never override a hold Cullyn requested. If the reason is unclear, leave the keep in place.
+For an unrecorded clean landing in a covered repo, `sweep` takes the absolute `repo`, local `branch` and absolute `checkout` if attached.
+It archives and removes both. Never sweep a dirty, unmerged, kept, protected or occupied copy.
+Wait for any visiting root, lane or job to finish.
+For a zero-commit checkout, even an idle open or parked root's recorded use blocks a sweep.
 
 ### Register an older checkout
 
@@ -153,9 +174,9 @@ Any other mail to the recipient blocks the release unless it is another exact re
 Mail to someone else blocks the release if its subject or body names the checkout folder or branch, even inside a path.
 
 1. Check `registrable` with the [read-only CLI](../../../plugins/README.md#local-cleanup).
-   Finished visits can make `eligible` false for removal without preventing registration.
+   For unmerged work, finished visits can make `eligible` false without preventing registration.
    Active calls or sessions in the checkout can block registration or removal without appearing in `visitors`.
-2. Choose `what: "checkout"` to keep the branch permanently.
+2. Choose `what: "checkout"` to retain the branch.
    Choose `what: "both"` only for a merged branch the creator also gave up by name.
 3. Call `cleanup` with `action: "register"`, `what`, absolute `repo` and `checkout`, and the local `branch`.
    Pass the assistant message ID of the successful `git worktree add -b` in `creation`.
@@ -171,5 +192,4 @@ Mail to someone else blocks the release if its subject or body names the checkou
 
 Use `keep` to narrow the scope or `cancel` to withdraw a deferred release.
 You cannot transfer a registered copy by tool or mail.
-If the owner closes without deferring, leave the copy for review.
 If proof fails or work changed, stop. Never use a draft decision to replace missing ownership proof.

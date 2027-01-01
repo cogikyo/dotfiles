@@ -860,14 +860,17 @@ export function personal(dir: string) {
   return rules !== undefined && !sensitive(rules);
 }
 
+export const cleanupRepo = (dir: string) => !within(dir, path.join(home, ".cache/src")) && personal(dir);
+
 export function usesCleanup(place: string) {
   const real = located(place);
-  if (!personal(real) || scratch(real)) return false;
+  if (!cleanupRepo(real) || scratch(real)) return false;
   const dir = repository(real);
   if (!dir) return true;
   const common = shared(dir);
   return (
-    personal(path.dirname(common)) && (dir === common || personal(path.dirname(text(`${dir}/gitdir`)?.trim() ?? real)))
+    cleanupRepo(path.dirname(common)) &&
+    (dir === common || cleanupRepo(path.dirname(text(`${dir}/gitdir`)?.trim() ?? real)))
   );
 }
 
@@ -877,15 +880,45 @@ export function readsGit(args: string[]) {
   return read === true || !!read?.(args.slice(at + 1));
 }
 
-function removesCopy({ args, cwd, head, remote: elsewhere }: Reading) {
-  if (!head || elsewhere) return false;
+export const createCopy =
+  'Top-level Collab must use cleanup({ action: "create" }) for a new worktree or cleanup({ action: "attach" }) for an existing branch.';
+
+function detached(sub: string, rest: string[]) {
+  if (sub !== "worktree" || rest[0] !== "add") return false;
+  const { switches } = parts(rest.slice(1), ["-b", "-B", "--reason"]);
+  return (
+    switches.some((flag) => flag === "-d" || flag === "--detach") &&
+    switches.every((flag) =>
+      [
+        "-d",
+        "--detach",
+        "-q",
+        "--quiet",
+        "-f",
+        "--force",
+        "--checkout",
+        "--no-checkout",
+        "--lock",
+        "--reason",
+        "--no-guess-remote",
+        "--relative-paths",
+        "--no-relative-paths",
+      ].includes(flag),
+    )
+  );
+}
+
+function copyProblem({ args, cwd, head, remote: elsewhere }: Reading) {
+  if (!head || elsewhere) return;
   const { at, places } = locate(args, cwd);
   const [sub, ...rest] = args.slice(at);
+  const add = sub === "worktree" && rest[0] === "add";
+  if (add && detached(sub, rest)) return;
   let remove = sub === "worktree" && rest[0] === "remove";
   if (sub === "branch") {
     const { switches } = parts(rest, [...filters, "-u", "--set-upstream-to"]);
-    if (switches.some((flag) => flag === "-r" || flag === "--remotes")) return false;
-    if (switches.includes("--delete-merged") && switches.at(-1) === "--dry-run") return false;
+    if (switches.some((flag) => flag === "-r" || flag === "--remotes")) return;
+    if (switches.includes("--delete-merged") && switches.at(-1) === "--dry-run") return;
     remove = switches.some(
       (flag) => flag === "-d" || flag === "-D" || abbreviates(flag, ["--delete", "--delete-merged"]),
     );
@@ -894,9 +927,12 @@ function removesCopy({ args, cwd, head, remote: elsewhere }: Reading) {
     const { switches, operands } = parts(rest, ["-m"]);
     remove = operands[0]?.startsWith("refs/heads/") && (switches.includes("-d") || /^0{40}$/u.test(operands[1]));
   }
-  if (!remove) return false;
+  if (!remove && !add) return;
   const target = places.at(-1) ?? cwd;
-  return target === undefined || usesCleanup(target);
+  if (target !== undefined && !usesCleanup(target)) return;
+  return add
+    ? createCopy
+    : "Use `cleanup` as top-level Collab to remove local branches or linked checkouts after a verified restore.";
 }
 
 function locate(args: string[], cwd: string | undefined) {
@@ -1559,10 +1595,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   if (args.some((arg) => profile.test(arg))) found.add(profileReason);
   if (args.some(agyArg)) found.add(agyReason);
   for (const problem of calls.map(program)) if (problem) found.add(problem);
-  if (calls.some(removesCopy))
-    found.add(
-      "Use `cleanup` as top-level Collab to remove local branches or linked checkouts after a verified restore.",
-    );
+  for (const problem of calls.map(copyProblem)) if (problem) found.add(problem);
   if (commands.includes(opaque)) found.add(unchecked);
   const blind = commands.includes(unseen) || /\bTRAP[A-Z]+\s*\(\s*\)|\bfunction\s+TRAP[A-Z]/u.test(source);
   if (blind && !owner) {

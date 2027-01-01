@@ -6,6 +6,9 @@ import { DateTime, Deferred, Effect, Exit, PubSub, Schedule, Schema, Scope, Stre
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { prepare } from "../cleanup/archive.ts";
+import { git } from "../cleanup/git.ts";
+import { home } from "../guard/paths.ts";
 import { retag, revise, tag, type Change } from "../sessions/tags.ts";
 import { form, Input, summaryProblem } from "./offer.ts";
 import plugin from "./server.ts";
@@ -693,6 +696,96 @@ test("wrong agent or already closed cannot queue", async () => {
   host.title = "[RESEARCH] Finished";
   expect(await host.offer().catch(String)).toContain("open, unparked");
   expect(host.forms).toEqual([]);
+});
+
+test("only closing recommendations require every owned copy to be released, handed off or explicitly kept", async () => {
+  const dir = prepare(host.store.file);
+  const db = new Database(`${dir}/owners.db`, { create: true });
+  db.run("CREATE TABLE copy(id TEXT PRIMARY KEY,data TEXT)");
+  const repo = `${host.dir}/repo`;
+  const checkout = `${repo}/.worktrees/fix`;
+  mkdirSync(checkout, { recursive: true });
+  await git(repo, "init", "--template=", "-q");
+  const empty = await git(repo, "mktree");
+  const tip = await git(
+    repo,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.org",
+    "commit-tree",
+    empty,
+    "-m",
+    "base",
+  );
+  await git(repo, "update-ref", "refs/heads/branch-only", tip);
+  await git(repo, "pack-refs", "--all");
+  const put = (id: string, changes = {}) =>
+    db.run("INSERT OR REPLACE INTO copy VALUES (?,?)", [
+      id,
+      JSON.stringify({
+        id,
+        owner: sessionID,
+        target: { repo, branch: "fix", checkout },
+        keep: [],
+        transfers: [],
+        ...changes,
+      }),
+    ]);
+  put("first", { keep: ["branch"] });
+  put("second", { target: { repo, branch: "branch-only" }, release: { line: "Cleanup: draft" } });
+  put("missing-repo", { target: { repo: `${host.dir}/gone`, branch: "gone" } });
+  put("both-gone", { target: { repo, branch: "gone", checkout: `${repo}/.worktrees/gone` } });
+  put("someone", { owner: "other" });
+  put("archived", { receipt: "archived" });
+  put("retired", { retired: 1 });
+  put("deferred", { release: { to: "maintainer" } });
+  put("offered", { transfers: [{ to: "recipient" }] });
+  put("kept", { keep: ["checkout"] });
+  put("kept-branch", { target: { repo, branch: "kept" }, keep: ["branch"] });
+  db.close();
+  for (const recommend of ["closed", "research", "archived", "cleanup"] as const) {
+    host.store.db.run("UPDATE session_part SET data = json_set(data, '$.state.input.recommend', ?)", [recommend]);
+    const result = await host.offer({ ...input, recommend }).catch(String);
+    if (recommend === "cleanup") expect(result).toMatchObject({ metadata: { handoff: "done" } });
+    else {
+      for (const part of ["first", checkout, "second", "branch-only", 'action: "release"', "Cleanup:"])
+        expect(result).toContain(part);
+      for (const id of ["someone", "archived", "retired", "offered", "kept-branch", "missing-repo", "both-gone"])
+        expect(result).not.toContain(id);
+    }
+  }
+});
+
+test("only inspections from the real dotfiles scripts leave no persistent visit", async () => {
+  const checkout = `${host.dir}/.worktrees/check`;
+  const config = `${home}/dotfiles/config/opencode`;
+  const scripts = `${config}/skills/git/worktrees`;
+  mkdirSync(checkout, { recursive: true });
+  const shell = (command: string) =>
+    run(host.after({ sessionID, tool: "shell", status: "completed", input: { command, workdir: checkout } }));
+  for (const command of [
+    `${scripts}/landed.sh .`,
+    `bash ${scripts}/check-landed.sh .`,
+    `bun ${config}/plugins/cleanup/cli.ts daily`,
+    `bun ${config}/plugins/cleanup/cli.ts review /repo`,
+    `bun ${config}/plugins/cleanup/cli.ts inspect /repo topic .`,
+    "git merge-tree --write-tree master topic",
+  ]) {
+    await shell(command);
+    expect([...host.kv.values()], command).not.toContainEqual(expect.objectContaining({ dir: checkout }));
+  }
+  for (const command of [
+    "./landed.sh .",
+    "bash /repo/skills/git/worktrees/check-landed.sh .",
+    "bun plugins/cleanup/cli.ts daily",
+    "bun /repo/config/opencode/plugins/cleanup/cli.ts review /repo",
+    `${scripts}/landed.sh . && touch file`,
+  ]) {
+    host.kv.clear();
+    await shell(command);
+    expect([...host.kv.values()], command).toContainEqual(expect.objectContaining({ dir: checkout }));
+  }
 });
 
 for (const sql of [

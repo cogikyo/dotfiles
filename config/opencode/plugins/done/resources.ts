@@ -5,6 +5,7 @@ import { Effect, Schema, Stream } from "effect";
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import path from "node:path";
+import { home } from "../guard/paths.ts";
 import { readsGit } from "../guard/policy.ts";
 import {
   argv,
@@ -80,13 +81,26 @@ function record(
 const reads = new Set(
   "cat head tail wc grep ls pwd stat du diff cmp readlink realpath cd pushd popd echo printf".split(" "),
 );
-const gitWrites = new Set(["archive", "clone", "fetch", "format-patch", "merge-tree", "--output"]);
+const gitWrites = new Set(["archive", "clone", "fetch", "format-patch", "--output"]);
+const config = path.join(home, "dotfiles/config/opencode");
+const landing = new Set(["landed.sh", "check-landed.sh"].map((name) => `${config}/skills/git/worktrees/${name}`));
 
-function visit(name: string, args: string[]) {
+function script(word: string | undefined, dir: string | undefined) {
+  return word?.includes("/") && !word.split("/").includes("..") ? (literalPath(word, dir) ?? "") : "";
+}
+
+function visit(name: string, args: string[], dir: string | undefined) {
   if (name === "git") return readsGit(args) && !args.some((arg) => gitWrites.has(arg) || arg.startsWith("--output="));
   if (reads.has(name)) return true;
   const words = argv(args);
   switch (name) {
+    case "bash":
+      return landing.has(script(words[0], dir));
+    case "bun":
+      return (
+        script(words[0], dir) === `${config}/plugins/cleanup/cli.ts` &&
+        ["daily", "review", "inspect"].includes(words[1])
+      );
     case "rg":
       return !words.some((word) => /^--pre(?:=|$)/u.test(word));
     case "less":
@@ -150,11 +164,12 @@ function checkouts(command: string, workdir: string, runs: Launch[], visits: Set
   }
 }
 
-function inspection({ command: [name, ...args], words, env }: Launch) {
+function inspection({ command: [name, ...args], words, env, dir }: Launch) {
   if (!name) return !!env;
-  const executable = words?.find((word) => path.basename(word) === name);
+  const executable = words?.at(-args.length - 1);
+  if (landing.has(script(executable, dir))) return true;
   if (executable && ![name, `/usr/bin/${name}`, `/bin/${name}`].includes(executable)) return false;
-  return visit(name, args);
+  return visit(name, args, dir);
 }
 
 function mentioned(command: string, workdir: string, visits: Set<string>) {

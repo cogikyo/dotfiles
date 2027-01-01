@@ -1,12 +1,61 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { home } from "./paths.ts";
 import { inspect } from "./policy.ts";
+import { review } from "./review.ts";
 
 const repo = path.join(home, "dotfiles");
 const leadPier = path.join(home, "LeadPier");
 const trend = path.join(home, "trend");
+
+test("only covered repositories must create worktrees through cleanup", async () => {
+  const scratch = mkdtempSync("/tmp/opencode/guard-create-");
+  const native = (directory: string) =>
+    review({ tool: "opencode_worktree_create", input: { name: "task" }, directory, agent: "collab" });
+  try {
+    execFileSync("git", ["init", "-q", "--template=", scratch], {
+      env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" },
+    });
+    const add = "git worktree add -b task .worktrees/task HEAD";
+    for (const command of [
+      add,
+      `git -C ${repo} worktree add ../work task`,
+      `env ${add}`,
+      `bash -c '${add}'`,
+      "git worktree add -- --detach",
+      "git worktree add --lock --reason --detach path existing",
+      "git worktree add --detach --no-detach path existing",
+      "git worktree add -b draft --detach path HEAD",
+    ])
+      expect(inspect(command, "collab", repo).problems.join(" "), command).toContain('action: "create"');
+    for (const agent of ["collab", "build/general", "review/general"]) {
+      for (const flag of ["--detach", "-d"]) {
+        const { problems } = inspect(`git worktree add ${flag} /tmp/opencode/review HEAD`, agent, repo);
+        if (agent === "collab") expect(problems).toEqual([]);
+        else expect(problems.join(" ")).toContain("children may not run");
+      }
+      expect(inspect("git worktree remove --force task", agent, repo).problems.join(" ")).toContain("cleanup");
+      expect(inspect(add, agent, repo).problems.join(" ")).toContain('action: "create"');
+    }
+    expect(await native(repo)).toMatchObject({ problem: expect.stringContaining('action: "attach"') });
+    for (const command of ["git worktree list", `echo ${add}`, `git -C ${scratch} worktree add x existing`])
+      expect(inspect(command, "collab", repo).problems, command).toEqual([]);
+    for (const dir of [leadPier, trend, scratch, path.join(home, ".cache/src/upstream")]) {
+      expect(inspect(add, "collab", dir).problems, dir).toEqual([]);
+      expect(await native(dir)).toEqual({});
+    }
+    mkdirSync(`${scratch}/.git/info`, { recursive: true });
+    symlinkSync(`${scratch}/exclude`, `${scratch}/.git/info/exclude`);
+    expect(inspect(add, "collab", scratch).problems.join(" ")).toContain('action: "create"');
+    writeFileSync(`${scratch}/AGENTS.md`, "Sensitive repo");
+    expect(inspect(add, "collab", scratch).problems).toEqual([]);
+    expect(await native(scratch)).toEqual({});
+  } finally {
+    rmSync(scratch, { recursive: true });
+  }
+});
 
 const allowed = [
   "git push origin main",

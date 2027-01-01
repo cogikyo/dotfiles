@@ -722,8 +722,8 @@ Active jobs, running lanes, compaction or pending input in the session tree bloc
 At idle, `done/server.ts` rechecks eligibility and the completed call's `handoff: "done"` before opening the form below the reply.
 The form carries `metadata.kind: "done"` and the tool reference so the phone bridge can verify the offer before marking it for Lab.
 
-Done doesn't check whether work was committed, landed, pushed or deployed.
-Collab settles that under **Finishing** before offering.
+Done refuses `closed`, `research` and `archived` while a tracked copy still needs [local cleanup](#local-cleanup).
+Collab still checks commits, landing, pushes and deploys under **Finishing** before offering.
 
 The TUI highlights the recommendation.
 Use the numbered choices, Enter to confirm the highlight or Esc to dismiss.
@@ -799,19 +799,23 @@ It always rereads recent rows and unfinished calls, and reads the whole session 
 ### Local cleanup
 
 Top-level Collab uses `cleanup` under [Local cleanup](../collab/COLLAB.md#local-cleanup).
+In covered personal repos, Guard blocks Git and native worktree creation except `git worktree add --detach` (`-d`) by top-level Collab.
+Upstream clones under `~/.cache/src` are outside this policy.
 Use `create` for a new branch with or without a linked checkout, or `attach` for an existing branch.
-Attaching an unrecorded branch keeps the branch.
+**Both actions remove the branch and checkout together on release** unless explicitly kept.
 `list` shows your copies, incoming handoffs and deferred releases.
 `handoff` freezes removal until the recipient accepts the same version or the sender uses `cancel`.
 If the copy changes, cancel and issue a new handoff.
-`keep` can preserve the branch, the checkout or both. A retained checkout still needs its branch.
+Use `keep` only at Cullyn's request, never to bypass an error.
+`keep` and `unkeep` take `id` and `what`: `branch`, `checkout` or `both`.
+A kept checkout still needs its branch. Keeping only the branch leaves the checkout to release.
 
-**Visiting another root's checkout:** A tracked file or shell call blocks cleanup while it runs.
-When every part of a completed call is a known read, the call leaves no claim and clears no earlier use.
-Builds, writes, detached processes and uncertain commands still count as use.
-An open visitor's use blocks removal until that root signs off or closes with nothing still active.
-An active lane in a tree that used the checkout blocks removal even after sign-off, closure or handoff.
-Idleness, parking, mail and another session's word don't end a visit.
+**Visiting another root's checkout:** Unfinished calls, open sessions in the checkout and processes using the checkout or Git registration block removal.
+For a tracked clean merged copy, past visits don't block it.
+Idle lanes of the owner or a closed root can stay in the checkout.
+For unique work, builds, writes and uncertain commands still count until the visiting root signs off or closes.
+Active lanes in a tree that used unique work still block removal after sign-off, closure or handoff.
+A completed inspection leaves no claim and clears no earlier use.
 
 To sign off, move your sessions out of the checkout and wait for your lanes, jobs and checkout processes to finish.
 In a new message, call `cleanup` with `action: "leave"` and the absolute `checkout` path.
@@ -819,33 +823,50 @@ Only the visiting root can end its own recorded use of that copy.
 Owners, creators of registered older copies and pending handoff recipients cannot sign off as visitors.
 `leave` removes nothing and grants no release. Later use blocks cleanup again.
 
-`inspect` compares the recorded copy to the primary branch and returns a snapshot ID.
+`inspect` returns a `snapshot` for `release` by `id`.
 **`release` can remove a merged copy immediately.** Fetch first when there's a remote.
-Cleanup checks local ancestry and current files. It doesn't push or certify delivery.
-The creator can also release an unchanged, unused session copy once the work is finished.
-For a branch without a checkout, keep it for review if both the creation entry in the reflog and the original loose ref are gone.
+Omit `branch` except when releasing both parts of a registered older copy.
+Cleanup checks the main checkout's branch first, then `master`, `main`, `origin/master` and `origin/main` when present locally.
+It doesn't fetch, push or certify delivery.
+A clean copy counts as merged if a target contains its tip or matches every patch on its linear branch, including whitespace.
+A conflict-free merge that adds nothing to the target tree also counts if the branch changed the tree since the merge base.
+This covers squashes without treating a draft and its own revert as proof of delivery.
+The snapshot records the matching ref and commit as `mergedRef` and `mergedOid`.
+Removal verifies both in the Git transaction and names the target on the receipt.
+
+After a local dotfiles landing, Publish tries to archive and remove the matching tracked copy if the publishing root owns it or its owner has closed.
+Publish reports the result and recognizes a completed cleanup after a reload.
+A blocker leaves the landing intact.
 
 For unique work, pass the earlier message ID in `decision` and the full decision line verbatim in `reason`.
 That line must explain the decision and name the absolute checkout path or the branch and tip.
 It can come from earlier in the same turn.
-Include `preview` as a complete line in the Finished summary, unchanged.
+Use `recommend: "cleanup"` with `preview` as a complete line in the Finished summary, unchanged.
 Only `apply` in the verified Cleanup turn can remove that unchanged version.
 Done alone never removes a Git copy.
 
-To leave a merged copy for the cleanup Maintainer, pass its root session ID in `to` on `release`.
-This records the owner's release without removing the copy. Use `cancel` to withdraw it.
-Deferring a release does not transfer ownership. The named Maintainer can `leave` its own visit.
-Only the named Maintainer can `resolve` the copy by ID after the owner closes.
-Without that release, leave missed copies in place.
+**Leftover Cleanup:** Pass the Maintainer's root ID in `to` on `release` to defer a merged copy.
+This records the release without removing the copy or transferring ownership. Use `cancel` to withdraw it.
+The named Maintainer can `resolve` by ID as soon as the copy is free, even before the owner closes.
+Done allows closing recommendations for deferred copies, pending handoffs and explicit keeps.
+
+An active Maintainer may also `resolve` clean merged copies of closed, unheld owners without a deferral.
+Under those conditions, the Maintainer may `unkeep` only after verifying that the owner added the keep because cleanup failed.
+Never override a hold Cullyn requested. Leave the keep in place if its purpose is unclear.
+For an unrecorded clean landing in a covered repo, `sweep` takes the absolute `repo`, local `branch` and absolute `checkout` if attached.
+It archives and removes both. Dirty, unmerged, kept, protected or occupied copies cannot be swept.
+An active visiting root, lane or job blocks a sweep even between checkout calls.
+On a zero-commit checkout, recorded use by any open or parked root also blocks it.
 
 The tool checks for active use, locks, hidden index changes, sensitive paths and unknown files.
-It preserves recognized generated files in the archive and stops on other ignored data.
+It checks protected paths inside ignored `node_modules/` and `.ruff_cache/` directories but omits those disposable directories from the archive.
+It preserves recognized dependency symlinks and Python bytecode and stops on unknown ignored data.
 Partial clones need review. Cleanup won't download missing objects.
 Set local Git `cleanup.protect` to a branch name or `*` to exclude it.
 Missing proof, an unrecognized repository layout or a competing writer can stop removal.
 Leave the copy in place and report the reason.
 
-**Older checkouts** need a separate `register` call before visitors can `leave` or the owner can `inspect` and `release`.
+**Older checkouts** outside the Maintainer sweep need a separate `register` call before visitors can `leave` or the owner can `inspect` and `release`.
 Registration records one clean checkout without clearing visits, moving files or deleting a branch.
 Only the creator's root or the root that received its release can register.
 Wait until after any planned merge to register.
@@ -865,7 +886,7 @@ Any mail to the recipient blocks it except another exact release for a different
 Mail to anyone else blocks it if the subject or body names the checkout folder or branch, including inside a path.
 The tool checks at registration and again before removal.
 The recipient accepts by registering. The receipt quotes the whole handoff line.
-Later use by the creator invalidates the handoff.
+Later use by the creator invalidates the handoff for unmerged work.
 Only merged work qualifies after the creator closes.
 
 For registered older checkouts, `register` and `inspect` list pending `visitors` by root and title with their hold and activity status.
@@ -889,7 +910,8 @@ bun plugins/cleanup/cli.ts reconcile ARCHIVE
 bun plugins/cleanup/cli.ts restore ARCHIVE DEST
 ```
 
-`daily` joins creation and handoff records to session status, so missed copies reach review without making closure wait.
+`daily` reads creation, deferral and handoff records alongside session status.
+`waiting` includes deferred copies and missed copies of closed owners, apart from explicit keeps.
 It lists older paths without ownership proof separately.
 At 80% disk use it lists merged archives at least 30 days old for separate duplicate review.
 These are **unverified candidates**. Age and pressure never prove a duplicate.
@@ -917,7 +939,8 @@ Earlier commits from rebases and amendments are recoverable when the reflogs sti
 The archive stores disk changes separately and rebuilds unchanged files from Git.
 Before removal, the tool restores the copy in private and compares it with the original.
 While Git holds the refs, the tool moves the entire original checkout and registration into private quarantine alongside the archive on the same filesystem.
-**Removal does not free that disk space.** The original folder stays in quarantine after verification.
+After saving the removal receipt on disk and in the ownership database, it deletes the quarantined checkout and registration.
+The verified archive remains available by ID. Older archives can still have their original folders.
 
 For an interruption, use the archive ID from `daily` with `reconcile`.
 It can finish a receipt or put the original back at vacant paths. It never removes the branch.
@@ -1980,7 +2003,7 @@ It does not inspect saved scripts or resolve runtime-built paths.
 ### Shell and deletion checks
 
 Every agent runs the same unified shell `inspect()` checks in `guard/policy.ts`.
-In covered personal repos, use [Local cleanup](#local-cleanup) instead of deleting a branch or removing a worktree through Git or the native tool.
+In covered personal repos, use [Local cleanup](#local-cleanup) to create or attach a branch, remove a worktree or delete a branch.
 For older copies, [registration](#local-cleanup) needs proof that the creation command itself succeeded, not just that its shell exited successfully.
 
 The guard refuses a local `find` if any starting path resolves to `/` or `/tmp/opencode` and the last `-maxdepth` is above 2 or missing.

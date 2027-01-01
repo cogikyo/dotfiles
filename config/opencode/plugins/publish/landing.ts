@@ -5,6 +5,8 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import type { Landing } from "../cleanup/landed.ts";
+import { work as cleanup } from "../cleanup/tool.ts";
 import { temp, within } from "../guard/paths.ts";
 import { type Candidate, contains, env, master, moved, root, uneven } from "../guard/release.ts";
 import type { Entry } from "./pending.ts";
@@ -54,6 +56,17 @@ const landed = ({ tip }: Candidate, next: string): Outcome => ({
       ? `master has ${tip}, the approved commit.`
       : `master has ${next}, the approved ${tip} replayed on newer commits.`,
 });
+
+export async function afterLanding(landing: Omit<Landing, "cancelled">, signal: AbortSignal) {
+  try {
+    const cancelled = new Int32Array(new SharedArrayBuffer(4));
+    const note = await cleanup({ ...landing, cancelled }, signal);
+    if (typeof note !== "string") throw new Error("No cleanup result.");
+    return note;
+  } catch (error) {
+    return `Left ${landing.branch} in place: ${error instanceof Error ? error.message : "Cleanup failed."}`;
+  }
+}
 
 export const drift = ({ local }: Entry) =>
   local

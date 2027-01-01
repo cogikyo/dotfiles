@@ -1,15 +1,16 @@
 import { Database } from "bun:sqlite";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, constants, openSync } from "node:fs";
+import { closeSync, constants, lstatSync, openSync } from "node:fs";
 import path from "node:path";
 import { located, within } from "../guard/paths.ts";
 import { opened } from "../mail/store.ts";
 import { halted, halts, holds } from "../sessions/hold.ts";
-import { activity, content } from "../sessions/query.ts";
+import { activity, below, content, flagged, type Link } from "../sessions/query.ts";
+import { maintainer, recover } from "../sessions/roles.ts";
 import { tag } from "../sessions/tags.ts";
 import { prepare, privateDir, vault } from "./archive.ts";
-import { branchLog, check, digest, exists, hash, type identity, type Target } from "./git.ts";
+import { branchLog, check, digest, exists, hash, headLog, type identity, ref, type Target } from "./git.ts";
 import type { Legacy } from "./legacy.ts";
 import { edited, type Snapshot } from "./snapshot.ts";
 import type { Input, Job } from "./tool.ts";
@@ -21,6 +22,7 @@ export type Release = {
   decision?: string;
   reason?: string;
   to?: string;
+  branch?: string;
 };
 
 export type Copy = {
@@ -30,6 +32,8 @@ export type Copy = {
   main: string;
   generation: string;
   looseID?: string;
+  attached?: true;
+  initial?: { log: string; count: number; history: string };
   creator: string;
   owner: string;
   at: number;
@@ -45,11 +49,19 @@ export type Copy = {
 export const fingerprint = ({ tip, generation, history, registration, extra, copy }: Snapshot) =>
   digest([tip, generation, history, registration, extra, copy && [copy.stage, copy.undo, copy.disk, copy.generated]]);
 export const version = ({ release: _, receipt: __, ...copy }: Copy, snap: Snapshot) =>
-  digest([copy, fingerprint(snap), snap.unique, snap.committed]);
+  digest([
+    copy,
+    fingerprint(snap),
+    snap.unique,
+    snap.committed,
+    ...(snap.merged && snap.unique.length ? ["landed"] : []),
+  ]);
 export const pending = (copy: Copy) => copy.transfers.find((entry) => !entry.accepted && !entry.cancelled);
 export const releaseBranch = (item: Copy) =>
   item.legacy && !item.keep.includes("branch") ? item.target.branch : undefined;
 export const live = (item: Copy) => !item.receipt && !item.retired;
+export const kept = ({ keep, target }: Copy) =>
+  keep.includes("checkout") || (!target.checkout && keep.includes("branch"));
 export const marker = (id: string) => `cleanup: ${id}`;
 export const conflicts = (items: Copy[], { repo, branch, checkout }: Target) =>
   items.filter(
@@ -58,6 +70,32 @@ export const conflicts = (items: Copy[], { repo, branch, checkout }: Target) =>
       item.target.repo === repo &&
       (item.target.branch === branch || (checkout !== undefined && item.target.checkout === checkout)),
   );
+
+export function attachment(target: Target, snap: Awaited<ReturnType<typeof identity>>) {
+  const log = branchLog(target);
+  check(log.hash === snap.history, "Branch changed during attachment.");
+  const initial =
+    log.id && log.changes.length ? { log: log.id, count: log.changes.length, history: log.hash } : undefined;
+  check(initial || snap.looseID, "Need the original branch reflog or loose ref.");
+  return { attached: true as const, initial, looseID: snap.looseID };
+}
+
+export function priorAttachment(item: Copy, snap: Awaited<ReturnType<typeof identity>>) {
+  const { target } = item;
+  if (!target.checkout || item.attached || item.legacy || snap.creation?.action === marker(item.id)) return;
+  const proof = attachment(target, snap);
+  const log = `${target.repo}/.git/logs/${ref(target.branch)}`;
+  check(
+    proof.initial &&
+      snap.admin &&
+      lstatSync(log, { bigint: true }).birthtimeNs <
+        lstatSync(`${target.checkout}/.git`, { bigint: true }).birthtimeNs &&
+      headLog(snap.admin).changes[0]?.to === item.base &&
+      branchLog(target).changes.some((change) => change.to === item.base),
+    "Cannot establish the original attached branch. Leave it for review.",
+  );
+  Object.assign(item, proof);
+}
 
 export function recorded(item: Copy, snap: Awaited<ReturnType<typeof identity>>) {
   const { checkout } = item.target;
@@ -74,6 +112,19 @@ export function recorded(item: Copy, snap: Awaited<ReturnType<typeof identity>>)
         log.hash === snap.history &&
         snap.looseID === item.looseID,
       "Original branch creation no longer matches.",
+    );
+    return;
+  }
+  if (item.attached) {
+    const log = branchLog(item.target);
+    const { initial } = item;
+    check(
+      initial
+        ? log.id === initial.log &&
+            log.hash === snap.history &&
+            digest(log.changes.slice(0, initial.count)) === initial.history
+        : item.looseID && item.looseID === snap.looseID && snap.tip === item.base,
+      "Attached branch identity changed.",
     );
     return;
   }
@@ -110,20 +161,26 @@ export function matches(items: Copy[], input: Input, owner: string) {
   const item = items.find(({ id }) => id === input.id);
   check(item && !item.pilot, "No creation record. Leave this copy for review.");
   check(
-    !item.legacy || ["inspect", "keep", "release", "cancel", "resolve"].includes(input.action),
+    !item.legacy || ["inspect", "keep", "unkeep", "release", "cancel", "resolve"].includes(input.action),
     "Registered copies cannot be reassigned or removed through apply.",
   );
-  if (input.action === "release")
-    check(input.branch === releaseBranch(item), "Repeat the exact branch only for a registered release of both.");
-  const assigned =
-    input.action === "resolve" ? item.release?.to : input.action === "accept" ? pending(item)?.to : item.owner;
-  check(assigned === owner, "Not assigned to this root.");
+  if (input.action === "release") {
+    if (item.legacy)
+      check(
+        input.branch === releaseBranch(item),
+        "For registered copies, repeat branch for both; omit it for checkout only.",
+      );
+    else
+      check(input.branch === undefined || input.branch === item.target.branch, "The branch does not match this copy.");
+  }
+  const assigned = input.action === "accept" ? pending(item)?.to : item.owner;
+  check(assigned === owner || input.action === "resolve" || input.action === "unkeep", "Not assigned to this root.");
   check(!item.receipt, `Already archived: ${item.receipt}`);
   check(!item.retired, "The original copy no longer exists.");
   return item;
 }
 
-export type Save = (item: Copy) => void;
+export type Save = (item: Copy) => () => void;
 
 export async function locked<T>(file: string, repo: string, run: (items: Copy[], save: Save) => Promise<T>) {
   const dir = prepare(file);
@@ -143,7 +200,14 @@ export async function locked<T>(file: string, repo: string, run: (items: Copy[],
       );
       return await run(records(db), (item) => {
         check(item.target.repo === repo, "Project changed.");
-        db.run("INSERT OR REPLACE INTO copy VALUES (?,?)", [item.id, JSON.stringify(item)]);
+        const { id } = item;
+        const prior = db.query<{ data: string }, [string]>("SELECT data FROM copy WHERE id=?").get(id);
+        const data = JSON.stringify(item);
+        db.run("INSERT OR REPLACE INTO copy VALUES (?,?)", [id, data]);
+        return () => {
+          if (prior) db.run("UPDATE copy SET data=? WHERE id=? AND data=?", [prior.data, id, data]);
+          else db.run("DELETE FROM copy WHERE id=? AND data=?", [id, data]);
+        };
       });
     } finally {
       db.close();
@@ -175,19 +239,35 @@ type Session = {
   closed: number;
   active: number;
   held: number;
+  role: string | null;
   metadata: string | null;
 };
 
+export function hiddenSessions(links: Link[]) {
+  const ids = new Set(links.map(({ id }) => id));
+  const hidden = links.filter(
+    (link) => flagged(link) || [link.parent, link.fork].some((id) => id !== null && !ids.has(id)),
+  );
+  return below(
+    links,
+    hidden.map(({ id }) => id),
+  );
+}
+
 export function roster(file: string) {
   return opened(file, (db) => {
+    const links = db
+      .query<Link, []>("SELECT id, parent_id AS parent, fork_session_id AS fork, title FROM session_v2")
+      .all();
     const sessions = db
       .query<Session, []>(`
       WITH RECURSIVE family(id,root) AS (
         SELECT id,id FROM session_v2 WHERE parent_id IS NULL
         UNION ALL SELECT s.id,f.root FROM session_v2 s JOIN family f ON s.parent_id=f.id
       )
-      SELECT s.id, f.root, s.directory, s.metadata ->> '$."$opencode_experimental_cwd".absolute' AS cwd,
-        r.title, r.time_archived IS NOT NULL OR r.metadata -> '$.closed' IS NOT NULL AS closed,
+      SELECT s.id, f.root, s.directory,
+        s.metadata ->> '$."$opencode_experimental_cwd".absolute' AS cwd, s.title,
+        s.metadata -> '$.sessionRole' AS role, s.time_archived IS NOT NULL OR s.metadata -> '$.closed' IS NOT NULL AS closed,
         (${is.busy} OR ${is.compacting} OR ${is.suspended} OR EXISTS (SELECT 1 FROM ${is.jobs})
           OR EXISTS (SELECT 1 FROM ${is.inbox} AND NOT (type IS 'synthetic' AND payload ->> '$.metadata.source' IS 'done'
             AND coalesce(payload ->> '$.metadata.state','') IN ('closed','research','archived')))) AS active,
@@ -226,11 +306,30 @@ export function roster(file: string) {
         FROM kv WHERE key GLOB ?2 AND json_type(value,'$.at')='integer'`)
       .all(plugin("done"), `${plugin("done")}left/*`))
       left.set(row.id, row);
-    return { sessions, roots, used, left };
+    return { sessions, roots, used, left, hidden: hiddenSessions(links) };
   });
 }
 
 export const closed = (row?: Session) => !!row && (!!row.closed || !!tag(row.title ?? undefined)?.state);
+
+type Roster = ReturnType<typeof roster>;
+
+export function maintains(current: Roster, id: string) {
+  const row = current.roots.get(id);
+  return (
+    !!row?.role &&
+    !closed(row) &&
+    !row.held &&
+    !id.startsWith("ses_aut_") &&
+    maintainer(recover({ id, metadata: { sessionRole: JSON.parse(row.role) } }))
+  );
+}
+
+export function who(current: Roster, id: string) {
+  if (current.hidden.has(id)) return "A hidden session";
+  const row = current.roots.get(id) ?? current.sessions.find((session) => session.id === id);
+  return row ? `${row.title ?? "Session"} (${id})` : "A hidden session";
+}
 
 function inside(checkout: string, value?: string | null) {
   if (!value) return false;
@@ -245,36 +344,41 @@ function inside(checkout: string, value?: string | null) {
   }
 }
 
-function checkCreator(item: Copy, creator: Session | undefined, afterClose: boolean) {
+function checkCreator(item: Copy, current: Roster) {
+  const creator = current.roots.get(item.creator);
   const proof = item.legacy!;
-  check(creator && !creator.held, "Creator missing or held.");
-  const deferred = afterClose && item.owner === item.creator && item.release?.to;
-  if (closed(creator)) check(proof.merged && (proof.handoff || deferred), "Closed creator without a merged release.");
+  check(creator && !creator.held, `${who(current, item.creator)} is missing or held.`);
+  if (closed(creator))
+    check(
+      proof.merged && (proof.handoff || item.owner === item.creator),
+      `${who(current, item.creator)} closed without a merged release.`,
+    );
 }
 
-export function occupants(item: Copy, current: ReturnType<typeof roster>, afterClose = false) {
+export type OwnerState = "open" | "closed" | "either" | "sweep";
+
+export function occupants(item: Copy, current: Roster, snap: Snapshot, state: OwnerState = "open") {
   const { sessions, roots } = current;
   const root = roots.get(item.owner);
-  check(root && !root.held && closed(root) === afterClose, "Owner missing, held or not in the required state.");
-  if (item.legacy) checkCreator(item, roots.get(item.creator), afterClose);
-  check(!pending(item), "Wait for acceptance of the handoff.");
+  check(root && !root.held, `${who(current, item.owner)} is missing or held.`);
+  if (state === "sweep") check(maintains(current, item.owner), "Sweep requires an active Maintainer.");
+  else
+    check(state === "either" || closed(root) === (state === "closed"), `${who(current, item.owner)} must be ${state}.`);
+  if (item.legacy) checkCreator(item, current);
+  const handoff = pending(item);
+  if (handoff) throw new Error(`Wait for ${who(current, handoff.to)} to accept the handoff.`);
   const dir = item.target.checkout;
   for (const row of sessions) {
-    const own = row.root === item.owner;
-    if (own && afterClose) check(!row.active, "Owner or lane still active.");
-    if (!row.active && (closed(row) || (own && row.id !== row.root))) continue;
+    const from = roots.get(row.root);
+    const lane = row.id !== row.root && (row.root === item.owner || closed(from));
+    if (!row.active && (closed(row) || lane) && !from?.held) continue;
     if (dir && [row.directory, row.cwd].some((value) => inside(dir, value)))
-      throw new Error("Move sessions out of the checkout first.");
+      throw new Error(`Move ${who(current, row.id)} out of the checkout first.`);
   }
-  const users = visitors(item, current);
-  check(!users.some((use) => use.unfinished), "Another session has an unfinished call in this checkout.");
+  const users = visitors(item, current, snap, state === "sweep");
+  const busy = users.find((use) => use.unfinished);
+  if (busy) throw new Error(`${who(current, busy.root)} has an unfinished call in this checkout.`);
   return users;
-}
-
-function transferred(item: Copy, root: string, at: number | null) {
-  if (item.legacy?.handoff && root === item.creator)
-    check(at && at <= item.legacy.handoff.at, "Creator use does not predate the handoff.");
-  return item.transfers.some((entry) => entry.by === root && entry.accepted && entry.accepted >= (at ?? 0));
 }
 
 const applies = (item: Copy, dir: string, use: Use) =>
@@ -315,28 +419,59 @@ export function visitor(file: string, item: Copy, root: string, message: string)
 
 export type Visit = { root: string; held: boolean; busy: boolean; unfinished: boolean };
 
-function cleared(item: Copy, use: Use, root: Session, left?: Left) {
-  if (use.status === "running" && (root.active || item.legacy)) return false;
-  if (use.root === item.owner || transferred(item, use.root, use.at)) return true;
-  return (!root.active && closed(root)) || covers(item, use, left);
+function cleared(item: Copy, use: Use, current: Roster, lane: boolean) {
+  const root = current.roots.get(use.root);
+  if (!root || (use.at ?? item.at) < item.at) return true;
+  if (item.legacy?.handoff && use.root === item.creator)
+    check(use.at && use.at <= item.legacy.handoff.at, `${who(current, use.root)} used the checkout after handoff.`);
+  if (lane) return false;
+  return (
+    use.root === item.owner ||
+    item.transfers.some((entry) => entry.by === use.root && entry.accepted && entry.accepted >= (use.at ?? 0)) ||
+    (!root.active && closed(root)) ||
+    covers(item, use, current.left.get(signoff(use.root, item.target.checkout!)))
+  );
 }
 
-export function visitors(item: Copy, current: ReturnType<typeof roster>) {
+function sweepBlocker(authored: boolean, root: Session | undefined, busy: boolean) {
+  if (busy) return "is still active";
+  if (!root || (closed(root) && !root.held)) return;
+  if (!authored) return "used this zero-commit checkout";
+}
+
+export function visitors(item: Copy, current: Roster, snap: Snapshot, sweep = false) {
   const dir = item.target.checkout;
   if (!dir) return [];
+  const authored =
+    sweep &&
+    branchLog(item.target).changes.some(({ action }) =>
+      /^(?:commit|cherry-pick|revert|am)(?: \([^)]+\))?:/u.test(action),
+    );
   const lanes = new Set(current.sessions.filter((row) => row.active && row.id !== row.root).map((row) => row.root));
   const found = new Map<string, Visit>();
   for (const use of current.used) {
+    const done = finished(use);
+    if (use.status === "error" || (snap.merged && !sweep && done) || !inside(dir, use.dir)) continue;
     const from = current.roots.get(use.root);
-    if (!from || !applies(item, dir, use)) continue;
     const lane = lanes.has(use.root);
-    if (cleared(item, use, from, current.left.get(signoff(use.root, dir))) && !lane) continue;
-    check(use.root !== item.owner && !(item.legacy && use.root === item.creator), "Owner or creator still active.");
+    const busy = lane || !!from?.active;
+    if (done && sweep) {
+      const blocker = sweepBlocker(authored, from, busy);
+      if (blocker) throw new Error(`${who(current, use.root)} ${blocker}.`);
+      continue;
+    }
+    if (done) {
+      if (cleared(item, use, current, lane)) continue;
+      check(
+        use.root !== item.owner && !(item.legacy && use.root === item.creator),
+        `${who(current, use.root)} is still active.`,
+      );
+    }
     found.set(use.root, {
       root: use.root,
-      held: !!from.held,
-      busy: lane || !!from.active,
-      unfinished: !finished(use) || !!found.get(use.root)?.unfinished,
+      held: !!from?.held,
+      busy,
+      unfinished: !done || !!found.get(use.root)?.unfinished,
     });
   }
   return [...found.values()];
@@ -408,10 +543,11 @@ export function running({ file, owner, message, busy, cancelled, input }: Job) {
         AND NOT EXISTS (SELECT 1 FROM ${is.inbox})
         AND NOT EXISTS (SELECT 1 FROM kv WHERE key GLOB '${plugin("question")}q/*' AND value ->> '$.root'=s.id
           AND value ->> '$.state'='open' AND value -> '$.read' IS NOT NULL)
-        AND (?=0 OR (s.metadata ->> '$.sessionRole.root'=s.id AND s.metadata ->> '$.sessionRole.term'='ongoing'))
+        AND (?=0 OR (s.metadata ->> '$.sessionRole.root'=s.id AND s.metadata ->> '$.sessionRole.role'='contributor'
+          AND s.metadata ->> '$.sessionRole.term'='ongoing'))
         AND NOT EXISTS (SELECT 1 FROM session_message newer WHERE newer.session_id=s.id AND newer.seq>m.seq
           AND newer.type IN ('user','synthetic','idle','location-switched','compaction'))`)
-      .get(owner, message, busy, Number(input.action === "resolve"));
+      .get(owner, message, busy, Number(input.action === "resolve" || input.action === "sweep"));
   });
   check(row, "Cleanup turn changed. Inspect again.");
 }

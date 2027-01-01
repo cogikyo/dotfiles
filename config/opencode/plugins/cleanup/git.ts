@@ -1,9 +1,12 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { text as streamText } from "node:stream/consumers";
+import { pipeline } from "node:stream/promises";
 import { located } from "../guard/paths.ts";
-import { personal, sensitive } from "../guard/policy.ts";
+import { cleanupRepo, sensitive } from "../guard/policy.ts";
 
 export function check(value: unknown, why: string): asserts value {
   if (!value) throw new Error(why);
@@ -31,14 +34,53 @@ const env = {
   GIT_CONFIG_NOSYSTEM: "1",
 };
 
+function command(cwd: string, args: string[]) {
+  const child = spawn("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
+    cwd,
+    env,
+    timeout: 120_000,
+    stdio: "pipe",
+  });
+  child.stderr.resume();
+  return child;
+}
+
+export async function patchIds(cwd: string, commits: string[]) {
+  const patches = new Map<string, string>();
+  if (!commits.length) return patches;
+  const diff = command(cwd, [
+    "diff-tree",
+    "--stdin",
+    "--root",
+    "-p",
+    "--full-index",
+    "--binary",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--no-color",
+  ]);
+  const ids = command(cwd, ["patch-id", "--verbatim"]);
+  const [[diffCode], [idCode], lines] = await Promise.all([
+    once(diff, "close"),
+    once(ids, "close"),
+    streamText(ids.stdout),
+    pipeline([`${commits.join("\n")}\n`], diff.stdin),
+    pipeline(diff.stdout, ids.stdin),
+  ]);
+  check(diffCode === 0 && idCode === 0, "Could not compare Git patches.");
+  for (const line of lines.trimEnd().split("\n")) {
+    if (!line) continue;
+    const [patch, commit] = line.split(" ");
+    check(oid.test(patch) && oid.test(commit) && !patches.has(commit), "Unexpected patch ID.");
+    patches.set(commit, patch);
+  }
+  return patches;
+}
+
 export function raw(cwd: string, args: string[], input = "", prepared?: () => void): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
-      cwd,
-      env,
-      timeout: 120_000,
-      stdio: "pipe",
-    });
+    const child = command(cwd, args);
     const output: Buffer[] = [];
     let size = 0;
     let failed: unknown;
@@ -56,14 +98,13 @@ export function raw(cwd: string, args: string[], input = "", prepared?: () => vo
         }
       }
     });
-    child.stderr.resume();
     child.on("error", reject);
     child.stdin.on("error", reject);
     if (prepared) child.stdin.write(input);
     else child.stdin.end(input);
     child.on("close", (code) => {
       if (failed) return reject(failed);
-      if (code !== 0) return reject(new Error(`Check git ${args[0]} in ${cwd}.`));
+      if (code !== 0) return reject(Object.assign(new Error(`Check git ${args[0]} in ${cwd}.`), { code }));
       resolve(Buffer.concat(output));
     });
   });
@@ -89,7 +130,7 @@ const folder = /^\/[\w./-]+$/u;
 
 function location(dir: string) {
   check(folder.test(dir) && dir !== "/" && path.resolve(dir) === dir, "Use a canonical absolute checkout path.");
-  check(located(dir) === dir && personal(dir), "Excluded, sensitive or redirected repository.");
+  check(located(dir) === dir && cleanupRepo(dir), "Excluded, sensitive or redirected repository.");
 }
 
 export function paths({ repo, branch, checkout }: Target) {
@@ -141,7 +182,9 @@ export async function repository(target: Target) {
   for (const row of config) {
     const [key, value] = row.split("\n");
     check(
-      !/^(?:filter\.|core\.(?:worktree|sparsecheckout)|extensions\.|include|submodule\.)/iu.test(key),
+      !/^(?:filter\.|merge\..+\.driver$|core\.(?:worktree|sparsecheckout)|extensions\.|include|submodule\.)/iu.test(
+        key,
+      ),
       `Unsupported Git setting: ${key}`,
     );
     check(!(key === "cleanup.protect" && (value === branch || value === "*")), "Protected by cleanup.protect.");

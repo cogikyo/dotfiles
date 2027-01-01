@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { lstatSync, readFileSync, readdirSync, readlinkSync, renameSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { within } from "../guard/paths.ts";
 import { opened } from "../mail/store.ts";
@@ -28,6 +28,7 @@ import {
   evidence,
   fingerprint,
   occupants,
+  type OwnerState,
   pending,
   recorded,
   releaseBranch,
@@ -35,6 +36,7 @@ import {
   type Save,
   version,
   visitor,
+  who,
 } from "./owners.ts";
 import { edited, snapshot, type Snapshot, unchanged } from "./snapshot.ts";
 import type { Call } from "./tool.ts";
@@ -98,7 +100,7 @@ function original(item: Copy, snap: Snapshot) {
   }
 }
 
-export function eligible(item: Copy, snap: Snapshot) {
+export function eligible(item: Copy, snap: Snapshot, defer = false) {
   const { checkout } = item.target;
   recorded(item, snap);
   check(
@@ -107,17 +109,7 @@ export function eligible(item: Copy, snap: Snapshot) {
   );
   check(checkout || !item.keep.includes("branch"), "Branch explicitly retained.");
   if (item.legacy) original(item, snap);
-  else if (snap.tip === item.base && !edited(snap.copy))
-    check(
-      snap.merged &&
-        (item.keep.includes("branch") ||
-          (item.creator === item.owner &&
-            !item.transfers.some((entry) => entry.accepted) &&
-            !snap.copy?.generated.length &&
-            [...snap.logbook, ...snap.extra].every((id) => id === item.base))),
-      "No evidence of finished work or an unchanged session-only copy.",
-    );
-  if (checkout && snap.admin) unused(checkout, snap.admin);
+  if (!defer && checkout && snap.admin) unused(checkout, snap.admin);
 }
 
 function exclusive(item: Copy, snap: Snapshot) {
@@ -168,25 +160,65 @@ function move(item: Copy, snap: Snapshot, dir: string, recheck: () => void) {
   recheck();
 }
 
+function intent(image: Image) {
+  const { id, target, release, keep } = image.item;
+  check(release && release.snapshot === version(image.item, image.snapshot), "Archive intent changed.");
+  return { id, target, snapshot: release.snapshot, keptBranch: keep.includes("branch"), why: release.line };
+}
+
+function readReceipt(dir: string, record: ReturnType<typeof intent>) {
+  const result: typeof record & { at: number; temporary?: boolean } = JSON.parse(text(`${dir}/receipt.json`));
+  check(
+    result.id === record.id &&
+      result.snapshot === record.snapshot &&
+      digest(result.target) === digest(record.target) &&
+      result.keptBranch === record.keptBranch &&
+      result.why === record.why &&
+      Number.isSafeInteger(result.at),
+    "Different removal receipt.",
+  );
+  return result;
+}
+
+function verified(dir: string, { receipt: completed, ...item }: Copy) {
+  const image = saved(dir);
+  check(
+    (!completed || completed === item.id) && digest(item) === digest(image.item),
+    "Record differs from archive intent.",
+  );
+  return image;
+}
+
+export function archived(file: string, item: Copy, tip: string) {
+  const dir = `${vault(file)}/${item.id}`;
+  if (!exists(`${dir}/receipt.json`)) return false;
+  const image = verified(dir, item);
+  if (image.snapshot.tip !== tip) return false;
+  readReceipt(dir, intent(image));
+  return true;
+}
+
 function receipt(dir: string, image: Image, item: Copy, save: Save) {
   const { id, target } = item;
-  const { release } = image.item;
-  check(release && release.snapshot === version(image.item, image.snapshot), "Archive intent changed.");
-  if (target.checkout && exists(`${dir}/original/.git`)) renameSync(`${dir}/original/.git`, `${dir}/gitfile`);
-  const record = {
-    id,
-    target,
-    snapshot: release.snapshot,
-    keptBranch: item.keep.includes("branch"),
-    at: Date.now(),
-    why: release.line,
-  };
-  const file = `${dir}/receipt.json`;
-  if (!exists(file)) atomic(dir, "receipt.json", JSON.stringify(record));
-  const result: typeof record = JSON.parse(text(file));
-  check(result.id === id && result.snapshot === record.snapshot, "Different removal receipt.");
+  const record = intent(image);
+  if (!exists(`${dir}/receipt.json`)) {
+    if (target.checkout && !exists(`${dir}/gitfile`)) renameSync(`${dir}/original/.git`, `${dir}/gitfile`);
+    atomic(dir, "receipt.json", JSON.stringify({ ...record, at: Date.now(), temporary: true }));
+  }
+  const result = readReceipt(dir, record);
   item.receipt = id;
   save(item);
+  if (target.checkout && result.temporary) {
+    const held = `${dir}/original`;
+    const info = `${dir}/admin`;
+    check(!exists(held) || stamp(held) === image.checkout, "Quarantined checkout replaced.");
+    check(!exists(info) || stamp(info) === image.admin, "Quarantined registration replaced.");
+    unused(held, info);
+    rmSync(held, { recursive: true, force: true });
+    rmSync(info, { recursive: true, force: true });
+    rmSync(`${dir}/gitfile`, { force: true });
+    sync(dir);
+  }
   return result;
 }
 
@@ -251,18 +283,22 @@ export async function reconcile(file: string, item: Copy, save: Save) {
   const dir = path.join(vault(file), id);
   if (!exists(dir)) return;
   try {
-    if (!exists(`${dir}/verified`)) return await discard(file, item);
-    const image = saved(dir);
+    if (!exists(`${dir}/verified`)) {
+      check(!item.receipt, "Missing verified archive.");
+      return await discard(file, item);
+    }
+    const image = verified(dir, item);
     const { repo, branch, checkout } = target;
     const { tip } = image.snapshot;
-    check(digest(item) === digest(image.item), "Record differs from archive intent.");
+    if (exists(`${dir}/receipt.json`)) return receipt(dir, image, item, save);
+    check(!item.receipt, "Missing removal receipt.");
     paths(target);
     check(image.project === digest([repo, stamp(`${repo}/.git`)]), "Project changed.");
     const keep = item.keep.includes("branch");
     const current = await git(repo, "for-each-ref", "--format=%(refname) %(objectname) %(symref)", ref(branch));
     const gone = !current.split("\n").some((line) => line.startsWith(`${ref(branch)} `));
     if (!gone) check(current.split("\n").includes(`${ref(branch)} ${tip} `), "Branch has new work.");
-    if ((gone && !keep) || exists(`${dir}/receipt.json`) || exists(`${dir}/gitfile`)) {
+    if ((gone && !keep) || exists(`${dir}/gitfile`)) {
       const { moved, registered } = positions(dir, image);
       check(gone !== keep && (!checkout || (moved && registered)), "Uncertain ref result.");
       return receipt(dir, image, item, save);
@@ -275,9 +311,11 @@ export async function reconcile(file: string, item: Copy, save: Save) {
   }
 }
 
-export function available(file: string, item: Copy, afterClose = false) {
-  const users = occupants(item, roster(file), afterClose);
-  check(!users.length, "Another open or parked session used this checkout. Coordinate before cleanup.");
+export function available(file: string, item: Copy, snap: Snapshot, state?: OwnerState) {
+  const current = roster(file);
+  const users = occupants(item, current, snap, state);
+  if (users.length)
+    throw new Error(`Coordinate before cleanup with ${users.map(({ root }) => who(current, root)).join(", ")}.`);
 }
 
 function released(file: string, item: Copy, offer?: string) {
@@ -300,7 +338,7 @@ function released(file: string, item: Copy, offer?: string) {
         record.reason ?? null,
         record.decision ?? null,
         record.to ?? null,
-        releaseBranch(item) ?? null,
+        record.branch ?? releaseBranch(item) ?? null,
         offer ?? null,
       ),
   );
@@ -332,15 +370,15 @@ export type Removal = {
   proof: (snap: Snapshot, consent: Awaited<ReturnType<Call["selected"]>>) => void;
   turn: () => void;
   save: Save;
-  afterClose?: boolean;
+  ownerState?: OwnerState;
 };
 
-export async function remove({ file, item, snap, selected, proof, turn, save, afterClose = false }: Removal) {
+export async function remove({ file, item, snap, selected, proof, turn, save, ownerState }: Removal) {
   const { target, release } = item;
   const { repo, branch, checkout } = target;
   check(release && release.snapshot === version(item, snap), "Changed release. Inspect again.");
   const guard = () => {
-    available(file, item, afterClose);
+    available(file, item, snap, ownerState);
     exclusive(item, snap);
     check(hash(readFileSync(`${repo}/.git/config`)) === snap.config, "Repository configuration changed.");
     turn();
@@ -348,7 +386,7 @@ export async function remove({ file, item, snap, selected, proof, turn, save, af
   eligible(item, snap);
   guard();
   proof(snap, await selected?.());
-  save(item);
+  const undo = save(item);
   const { id } = item;
   const keep = item.keep.includes("branch");
   let moving = false;
@@ -358,7 +396,9 @@ export async function remove({ file, item, snap, selected, proof, turn, save, af
     check(digest(image.item) === digest(item) && digest(image.snapshot) === digest(snap), "Archive changed.");
     snap = await snapshot(target);
     check(version(item, snap) === release.snapshot, "Files or refs changed after archiving.");
-    const input = `start\nverify ${ref(snap.main)} ${snap.retained}\n${keep ? "verify" : "delete"} ${ref(branch)} ${snap.tip}\nprepare\n`;
+    const { main, retained, mergedRef, mergedOid } = image.snapshot;
+    const landing = mergedRef && mergedRef !== ref(main) ? `verify ${mergedRef} ${mergedOid}\n` : "";
+    const input = `start\nverify ${ref(main)} ${retained}\n${landing}${keep ? "verify" : "delete"} ${ref(branch)} ${snap.tip}\nprepare\n`;
     turn();
     const consent = await selected?.();
     const result = await raw(repo, ["update-ref", "--no-deref", "--stdin"], input, () => {
@@ -383,6 +423,7 @@ export async function remove({ file, item, snap, selected, proof, turn, save, af
       const completed = await reconcile(file, item, save);
       if (completed) return completed;
     } else await discard(file, item);
+    if (!exists(`${vault(file)}/${id}`)) undo();
     throw error;
   }
 }

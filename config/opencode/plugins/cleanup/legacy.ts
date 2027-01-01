@@ -3,12 +3,11 @@ import { lstatSync } from "node:fs";
 import { type Launch, literalLaunches, literalPath, options } from "../guard/shell.ts";
 import { read } from "../mail/mail.ts";
 import { opened } from "../mail/store.ts";
-import { ancestors, below, content, flagged } from "../sessions/query.ts";
-import { maintainer, recover } from "../sessions/roles.ts";
+import { ancestors, content, flagged } from "../sessions/query.ts";
 import { branchLog, check, digest, headLog, oid, ref, type Target } from "./git.ts";
-import { conflicts, type Copy, fingerprint, occupants, roster, type Visit } from "./owners.ts";
+import { conflicts, type Copy, fingerprint, hiddenSessions, occupants, roster, type Visit } from "./owners.ts";
 import { eligible } from "./remove.ts";
-import { snapshot, type Snapshot } from "./snapshot.ts";
+import { mergedInto, snapshot, type Snapshot } from "./snapshot.ts";
 import type { Input } from "./tool.ts";
 
 type Call = {
@@ -295,13 +294,7 @@ export function report(file: string, users: Visit[]) {
   const roots = users.map(({ root }) => root);
   const links = opened(file, (db) => ancestors(db, roots));
   const titles = new Map(links.map(({ id, title }) => [id, title]));
-  const privateRoots = links.filter(
-    (link) => flagged(link) || [link.parent, link.fork].some((id) => id !== null && !titles.has(id)),
-  );
-  const hidden = below(
-    links,
-    privateRoots.map(({ id }) => id),
-  );
+  const hidden = hiddenSessions(links);
   return users.map((use) =>
     titles.has(use.root) && !hidden.has(use.root) ? { ...use, title: titles.get(use.root) } : { hidden: true },
   );
@@ -334,24 +327,18 @@ export async function register(file: string, owner: string, items: Copy[], input
     item.transfers.push({ by: creator, to: owner, at: when, accepted: when, version: legacy.version });
   }
   eligible(item, snap);
-  return { item, tip: snap.tip, visitors: report(file, occupants(item, roster(file))) };
+  return { item, tip: snap.tip, visitors: report(file, occupants(item, roster(file), snap)) };
 }
 
-export function authorizeRegistered(file: string, item: Copy, snap: Snapshot, input: Input) {
+export function authorizeRegistered(item: Copy, snap: Snapshot, input: Input) {
   check(!input.decision && !input.reason, "Registered copies cannot use draft decisions.");
-  const { to } = input;
-  if (to) {
-    check(snap.merged, "Only merged copies can be deferred.");
-    const row = opened(file, (db) =>
-      db.query<{ metadata: string }, [string]>("SELECT metadata FROM session_v2 WHERE id=?").get(to),
-    );
-    check(row?.metadata && maintainer(recover({ id: to, metadata: JSON.parse(row.metadata) })), "Name a Maintainer.");
-  }
+  if (input.to) check(snap.merged, "Only merged copies can be deferred.");
   const { target, creator, legacy } = item;
   const handoff = legacy!.handoff;
   const keep = item.keep.includes("branch");
   const source = handoff ? ` ${creator} (${handoff.message}): ${handoff.line}` : "";
-  return `Remove ${target.checkout} at ${snap.tip}; ${keep ? "keep" : "remove"} branch ${target.branch}.${source}`;
+  const landing = snap.merged ? ` (${mergedInto(snap)})` : "";
+  return `Remove ${target.checkout} at ${snap.tip}${landing}; ${keep ? "keep" : "remove"} branch ${target.branch}.${source}`;
 }
 
 export function verifyRegistered(file: string, item: Copy, snap: Snapshot) {

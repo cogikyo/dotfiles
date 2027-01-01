@@ -5,6 +5,8 @@ import { Session } from "@opencode/schema/session";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Exit, Option, Scope, Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
+import { exists, git, ref as branchRef, type Target } from "../cleanup/git.ts";
+import { copies, kept as retained, live as outstanding, pending as handoff } from "../cleanup/owners.ts";
 import { tool as cleanupTool, guardReleases } from "../cleanup/tool.ts";
 import { sessionTopics } from "../commons/keeper.ts";
 import { atCall, follows, protect } from "../mail/admission.ts";
@@ -92,6 +94,37 @@ const requested = Effect.fn("done.requested")(function* (run: Run, sessionID: st
 const decisions =
   "Is there a suggestion, finding or choice Cullyn hasn't answered? If so, ask him with `questions`. If not, call `done` again.";
 
+async function present({ repo, branch, checkout }: Target) {
+  if (!exists(repo)) return false;
+  if (checkout && exists(checkout)) return true;
+  if (!exists(`${repo}/.git`)) return false;
+  try {
+    await git(repo, "show-ref", "--exists", branchRef(branch));
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === 2) return false;
+    throw error;
+  }
+}
+
+async function checkCopies(file: string, owner: string) {
+  const owned = copies(file).filter(
+    (item) => item.owner === owner && outstanding(item) && !retained(item) && !item.release?.to && !handoff(item),
+  );
+  const here = await Promise.all(owned.map(({ target }) => present(target)));
+  const remaining = owned.filter((_, index) => here[index]);
+  if (!remaining.length) return;
+  throw new Error(
+    [
+      "Release these copies before closing:",
+      ...remaining.map(
+        ({ id, target }) => `${id}: ${target.branch} (${target.checkout ?? `branch only in ${target.repo}`})`,
+      ),
+      'Inspect then use cleanup({ action: "release" }) for merged work. For unique drafts to drop, release for a Cleanup: preview and use recommend: "cleanup". Otherwise handoff, or keep only if Cullyn asked.',
+    ].join("\n"),
+  );
+}
+
 const queue = (run: Run) =>
   Effect.fn("done.queue")(function* (input: Input, context: Tool.Context) {
     const { ctx, file, pending } = run;
@@ -147,8 +180,9 @@ const queue = (run: Run) =>
         message: "Done must wait. Finish active jobs and lanes and handle pending input first.",
       });
     const note = yield* resources(ctx, sessionID, tree);
-    yield* Effect.try({
-      try: () => {
+    yield* Effect.tryPromise({
+      try: async () => {
+        if (closes(input.recommend)) await checkCopies(file, sessionID);
         if (pending.has(sessionID)) throw new Error("Done is already pending.");
         const offer: Entry = {
           owner: run,

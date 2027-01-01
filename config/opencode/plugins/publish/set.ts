@@ -13,7 +13,7 @@ import { alert, arrived } from "../question/arrived.ts";
 import { halts, stopped } from "../sessions/hold.ts";
 import { due as followed, follow, noted } from "./follow.ts";
 import { Item } from "./item.ts";
-import { land, settled as landed } from "./landing.ts";
+import { afterLanding, land, settled as landed } from "./landing.ts";
 import {
   candidate,
   Effect as Action,
@@ -343,6 +343,18 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
 
   const end = Effect.fn("publish.end")(function* (ship: Ship) {
     const rows = ship.rows.map((row) => (row.state === "waiting" ? { ...row, state: "unreached" as const } : row));
+    const at = rows.findIndex((row) => row.state === "done" && local(row));
+    if (at >= 0) {
+      const row = rows[at];
+      const { branch, tip } = local(row)!;
+      const result = yield* Effect.promise((signal) =>
+        afterLanding(
+          { file: located(ctx.app.channel), repo: dotfiles, branch, tip, root: ship.root, message: ship.callID },
+          signal,
+        ),
+      );
+      rows[at] = { ...row, note: [row.note, result].filter(Boolean).join(" ") };
+    }
     const ended = owe({ ...ship, rows, ended: Date.now() });
     if (ended.rows.some(local)) candidates.delete(ship.root);
     yield* save(ended);

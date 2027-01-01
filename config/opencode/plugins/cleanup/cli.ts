@@ -4,7 +4,7 @@ import { located } from "../sessions/path.ts";
 import { key, privateDir, restore, saved, vault } from "./archive.ts";
 import { check, exists, text as read, type Target } from "./git.ts";
 import { register } from "./legacy.ts";
-import { closed, copies, live, locked, pending, roster } from "./owners.ts";
+import { closed, copies, kept as retained, live, locked, pending, roster } from "./owners.ts";
 import { reconcile } from "./remove.ts";
 import { snapshot } from "./snapshot.ts";
 
@@ -34,6 +34,7 @@ function archives(file: string) {
           merged: snap.merged,
           removed: !!receipt,
           removedAt: receipt?.at,
+          pending: receipt?.temporary && ["original", "admin", "gitfile"].some((name) => exists(`${dir}/${name}`)),
         };
       } catch {
         return { id, removed: false as const, incomplete: true };
@@ -44,13 +45,12 @@ function archives(file: string) {
 function daily(file: string) {
   const { roots, sessions, used } = roster(file);
   const remaining = copies(file).filter(live);
-  const kept = remaining.filter(
-    ({ keep, target }) => keep.includes("checkout") || (!target.checkout && keep.includes("branch")),
-  );
+  const kept = remaining.filter(retained);
   const waiting = remaining.filter(
     (item) =>
       !kept.includes(item) &&
-      (closed(roots.get(item.owner)) ||
+      (item.release?.to ||
+        closed(roots.get(item.owner)) ||
         !roots.has(item.owner) ||
         (pending(item) && closed(roots.get(pending(item)!.to)))),
   );
@@ -76,7 +76,7 @@ function daily(file: string) {
     kept,
     legacy: [...legacy].map(([checkout, seen]) => ({ checkout, seen: [...seen] })),
     interrupted: all
-      .filter((row) => !row.removed || remaining.some((item) => row.id === item.id))
+      .filter((row) => !row.removed || row.pending || remaining.some((item) => row.id === item.id))
       .map((row) => Object.assign(row, { next: `reconcile ${row.id}` })),
     percent,
     review: all
@@ -84,6 +84,7 @@ function daily(file: string) {
         (row) =>
           percent >= 80 &&
           row.removed &&
+          !row.pending &&
           row.merged &&
           row.removedAt <= cutoff &&
           !remaining.some((item) => item.id === row.id),
@@ -126,9 +127,9 @@ async function resume(file: string, id: string) {
   return locked(file, prior.target.repo, async (items, save) => {
     const item = items.find((entry) => entry.id === id);
     check(item, "No matching cleanup intent.");
-    if (item.receipt) return { receipt: item.receipt };
     check(exists(`${vault(file)}/${id}`), "No interrupted archive.");
-    return (await reconcile(file, item, save)) ?? { id, removed: false };
+    const completed = await reconcile(file, item, save);
+    return completed ? { ...completed, receipt: id } : { id, removed: false };
   });
 }
 

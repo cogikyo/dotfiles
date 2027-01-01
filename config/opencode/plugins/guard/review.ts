@@ -9,6 +9,7 @@ import { confine, expand, home, located, screen, within } from "./paths.ts";
 import {
   childAgent,
   confinedReads,
+  createCopy,
   usesCleanup,
   credential,
   inspect,
@@ -83,6 +84,7 @@ export async function review(call: Call): Promise<Review> {
       if (problem) return { problem };
     }
   }
+  if (call.tool === "opencode_worktree_create" && usesCleanup(call.directory)) return { problem: createCopy };
   if (call.tool === "opencode_worktree_remove") {
     if (childAgent(call.agent))
       return { problem: "child agents cannot remove worktrees; return worktree cleanup to Collab" };
