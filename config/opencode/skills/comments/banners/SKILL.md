@@ -33,7 +33,7 @@ Relationship diagrams have a different grammar; use the `diagram` skill only whe
 
 ## Safe mutation
 
-Mutate lines containing Nerd Font, box-drawing, multi-width, or visually aligned banner content only with a Python script operating on file lines.
+Mutate lines containing Nerd Font, box-drawing, multi-width, or visually aligned banner content only with a script operating on file lines.
 Do not use Edit, Write, `apply_patch`, or shell text mutation on those lines.
 Use `/tmp/opencode/` for a temporary script when that makes the transformation easier to inspect.
 Measure terminal display cells, not bytes or Unicode code-point counts.
