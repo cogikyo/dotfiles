@@ -1530,6 +1530,7 @@ An old Lab switch sends no ID, so either direction fails with HTTP 400.
 ## Usage
 
 Left-click a provider heading in a root sidebar to refresh it.
+The sidebar hides accounts that `usage_status` calls `inactive` until they're active again.
 `usage_status` only reads the local cache. The server polls once a minute, subject to provider intervals and backoff.
 Right-click to toggle **[overclock](#overclock)**. It never bypasses a hard cap or the [OpenAI guard](#openai-guard).
 

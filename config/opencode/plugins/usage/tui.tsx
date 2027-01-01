@@ -176,67 +176,65 @@ function Dashboard(
   const theme = () => props.context.theme;
   return (
     <box flexDirection="column" gap={0} paddingLeft={1}>
-      <For each={props.providers.filter((provider) => !usageProvider(provider.id)?.host)}>
-        {(provider) => {
-          const inactive = () => isInactiveProvider(provider);
-          return (
-            <box flexDirection="column" gap={0}>
-              <Header
-                context={props.context}
-                provider={provider}
-                active={provider.id === props.activeID}
-                inactive={inactive()}
-                overclocked={!inactive() && isTarget(provider.id) && props.overclock.includes(provider.id)}
-                refreshing={props.refreshing.has(provider.id)}
-                collapsed={provider.id in props.collapsed}
-                onRefresh={() => props.onRefresh(provider.id)}
-                onOverclock={!inactive() && isTarget(provider.id) ? () => props.onOverclock(provider.id) : undefined}
-                onToggle={() => props.onToggle(provider.id)}
-                now={props.now}
-              />
-              <Show when={!inactive() && !(provider.id in props.collapsed)}>
-                <Show
-                  when={displayRows(provider, props.now).windows.length > 0}
-                  fallback={
-                    <For each={displayRows(provider, props.now).placeholders}>
-                      {(label) => (
-                        <Row
-                          context={props.context}
-                          label={label}
-                          percent={DASH.padEnd(PERCENT_WIDTH, " ")}
-                          percentColor={theme().text.muted}
-                          bar={usageBar(props.context, { label }, props.now)}
-                          duration={DASH}
-                          exact={DASH}
-                        />
-                      )}
-                    </For>
-                  }
-                >
-                  <Index each={displayRows(provider, props.now).windows}>
-                    {(row) => (
-                      <Meter context={props.context} window={row().window} scoped={row().scoped} now={props.now} />
+      <For
+        each={props.providers.filter((provider) => !usageProvider(provider.id)?.host && !isInactiveProvider(provider))}
+      >
+        {(provider) => (
+          <box flexDirection="column" gap={0}>
+            <Header
+              context={props.context}
+              provider={provider}
+              active={provider.id === props.activeID}
+              overclocked={isTarget(provider.id) && props.overclock.includes(provider.id)}
+              refreshing={props.refreshing.has(provider.id)}
+              collapsed={provider.id in props.collapsed}
+              onRefresh={() => props.onRefresh(provider.id)}
+              onOverclock={isTarget(provider.id) ? () => props.onOverclock(provider.id) : undefined}
+              onToggle={() => props.onToggle(provider.id)}
+              now={props.now}
+            />
+            <Show when={!(provider.id in props.collapsed)}>
+              <Show
+                when={displayRows(provider, props.now).windows.length > 0}
+                fallback={
+                  <For each={displayRows(provider, props.now).placeholders}>
+                    {(label) => (
+                      <Row
+                        context={props.context}
+                        label={label}
+                        percent={DASH.padEnd(PERCENT_WIDTH, " ")}
+                        percentColor={theme().text.muted}
+                        bar={usageBar(props.context, { label }, props.now)}
+                        duration={DASH}
+                        exact={DASH}
+                      />
                     )}
-                  </Index>
-                </Show>
-                <Show
-                  when={isTarget(provider.id) && props.overclock.includes(provider.id) && heldRow(provider, props.now)}
-                >
-                  {(row) => <Held context={props.context} row={row()} />}
-                </Show>
-                <For each={props.providers.filter((guest) => usageProvider(guest.id)?.host === provider.id)}>
-                  {(guest) => (
-                    <For each={hosted(guest, props.now)}>
-                      {({ window, note }) => (
-                        <Meter context={props.context} window={window} scoped={false} now={props.now} note={note} />
-                      )}
-                    </For>
+                  </For>
+                }
+              >
+                <Index each={displayRows(provider, props.now).windows}>
+                  {(row) => (
+                    <Meter context={props.context} window={row().window} scoped={row().scoped} now={props.now} />
                   )}
-                </For>
+                </Index>
               </Show>
-            </box>
-          );
-        }}
+              <Show
+                when={isTarget(provider.id) && props.overclock.includes(provider.id) && heldRow(provider, props.now)}
+              >
+                {(row) => <Held context={props.context} row={row()} />}
+              </Show>
+              <For each={props.providers.filter((guest) => usageProvider(guest.id)?.host === provider.id)}>
+                {(guest) => (
+                  <For each={hosted(guest, props.now)}>
+                    {({ window, note }) => (
+                      <Meter context={props.context} window={window} scoped={false} now={props.now} note={note} />
+                    )}
+                  </For>
+                )}
+              </For>
+            </Show>
+          </box>
+        )}
       </For>
       <Free {...props} />
     </box>
@@ -350,7 +348,6 @@ function Header(props: {
   context: Plugin.Context;
   provider: Usage;
   active: boolean;
-  inactive: boolean;
   overclocked: boolean;
   refreshing: boolean;
   collapsed: boolean;
@@ -366,7 +363,6 @@ function Header(props: {
   };
   const label = () => props.provider.label.match(/^(.+) \[(.+)\]$/);
   const labelColor = () => {
-    if (props.inactive) return props.refreshing ? colors.orange : theme().text.muted;
     if (props.active) return colors.orange;
     if (props.overclocked) return theme().text.feedback.error.base;
     return props.refreshing ? colors.orange : theme().text.base;
@@ -387,7 +383,7 @@ function Header(props: {
   return (
     <box flexDirection="column" gap={0} onMouseDown={press}>
       <box flexDirection="row" gap={0}>
-        <Show when={!props.inactive && props.overclocked}>
+        <Show when={props.overclocked}>
           <text selectable={false} fg={theme().text.feedback.error.base} flexShrink={0}>
             {"\u{f0238} "}
           </text>
@@ -400,36 +396,29 @@ function Header(props: {
           <text selectable={false} fg={colors.orange}>{` ${frame()}`}</text>
         </Show>
         <box flexGrow={1} minWidth={1} />
-        <Show when={props.inactive}>
-          <text selectable={false} fg={theme().text.muted} flexShrink={0}>
-            inactive
-          </text>
+        <Show when={weekly()}>
+          {(pace) => (
+            <text
+              selectable={false}
+              fg={rateColor(props.context, pace().projection.rate, props.overclocked)}
+              flexShrink={0}
+            >
+              {`${formatDaily(pace().projection.rate)} `}
+            </text>
+          )}
         </Show>
-        <Show when={!props.inactive}>
-          <Show when={weekly()}>
-            {(pace) => (
-              <text
-                selectable={false}
-                fg={rateColor(props.context, pace().projection.rate, props.overclocked)}
-                flexShrink={0}
-              >
-                {`${formatDaily(pace().projection.rate)} `}
-              </text>
-            )}
-          </Show>
-          <text
-            selectable={false}
-            fg={hovered() ? hover : theme().text.muted}
-            flexShrink={0}
-            onMouseDown={toggle}
-            onMouseOver={() => setHovered(true)}
-            onMouseOut={() => setHovered(false)}
-          >
-            {props.collapsed ? "\u{f0b2c}" : "\u{f0b27}"}
-          </text>
-        </Show>
+        <text
+          selectable={false}
+          fg={hovered() ? hover : theme().text.muted}
+          flexShrink={0}
+          onMouseDown={toggle}
+          onMouseOver={() => setHovered(true)}
+          onMouseOut={() => setHovered(false)}
+        >
+          {props.collapsed ? "\u{f0b2c}" : "\u{f0b27}"}
+        </text>
       </box>
-      <Show when={!props.inactive && props.provider.note && props.provider.note !== "needs login"}>
+      <Show when={props.provider.note && props.provider.note !== "needs login"}>
         <text selectable={false} fg={noteColor(props.context, props.provider)}>
           {props.provider.note}
         </text>

@@ -14,7 +14,6 @@ export function isInactiveProvider(provider: Pick<UsageView, "windows" | "note" 
 }
 
 export function displayRows(provider: UsageView, now = Date.now()) {
-  if (isInactiveProvider(provider)) return { windows: [], placeholders: [] as readonly string[] };
   const failedUnits = provider.noteKind === "error" && provider.windows.some((window) => window.units);
   const windows = failedUnits ? [] : rows(provider.id, provider.windows, now);
   const placeholders = provider.placeholders?.length
