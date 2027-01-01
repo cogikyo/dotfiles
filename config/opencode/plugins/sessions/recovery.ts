@@ -16,10 +16,11 @@ import { validReason, waitInput } from "./park.ts";
 import { picks, pool } from "./picks.ts";
 import { content } from "./query.ts";
 import { closedUntil, completed, cooling, exhausted, key, switchTo, waiting } from "./quota.ts";
+import { watch } from "./refill.ts";
 import { active, defaultModel, kind, leads } from "./roles.ts";
 import { limit } from "./rpc.ts";
 import { tag } from "./tags.ts";
-import type { releases } from "./unpark.ts";
+import { pending, type releases } from "./unpark.ts";
 import { Changed, resumable, type timers } from "./wait.ts";
 import { serial } from "./writes.ts";
 
@@ -242,7 +243,7 @@ async function parkBlocked(
       .query<Ref & { message: string }, [string, number, string, string]>(failure)
       .get(sessionID, event.durable.seq, error.type, error.message),
   );
-  if (!step || !confirmed(sessionID, step, error)) return;
+  if (!step || pending(session)?.refill?.quota === step.message || !confirmed(sessionID, step, error)) return;
   const { data } = await ctx.model.list({ types: ["chat"] });
   const reset = await resetAt(data, step, error, event.created);
   const options = await offer(session, step, data, reset);
@@ -344,6 +345,7 @@ export function continuations(
   fail: (error: unknown) => void,
 ) {
   let closed = false;
+  const refill = watch(store, ctx, unparks, fail);
   const alarms = new Map<string, ReturnType<typeof setTimeout>>();
   const cancel = (id: string) => {
     clearTimeout(alarms.get(id));
@@ -447,10 +449,13 @@ export function continuations(
   };
   return {
     resume,
-    adopt,
+    adopt: () => Promise.all([adopt(), refill.adopt()]),
     cancel,
+    refill,
     close: () => {
+      if (closed) return;
       closed = true;
+      refill.close();
       for (const id of alarms.keys()) cancel(id);
     },
   };

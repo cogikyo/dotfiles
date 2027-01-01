@@ -2,7 +2,7 @@ import { inspectProviderCache, type ProviderCacheView } from "../usage/cache.ts"
 import { complete, falling, protectedLogin, readLimits, sampleTime, type Account, type Spec } from "../usage/openai.ts";
 import { byPace, pace } from "../usage/pace.ts";
 import { usageProviders } from "../usage/providers.ts";
-import type { Billing, Codex, UsageWindow } from "../usage/types.ts";
+import { HOUR_MS, WEEK_MS, type Billing, type Codex, type UsageWindow } from "../usage/types.ts";
 
 const resetTolerance = 10 * 60_000;
 const nearLimit = 99;
@@ -503,6 +503,49 @@ export async function inspect(spec: Spec, login: Account) {
     if (room.guarded) await checking;
   }
   return state;
+}
+
+function weeklySample(spec: Spec, view: ProviderCacheView) {
+  if (view.codex?.blocked !== false) return;
+  const { sampledAt, extra } = view.codex;
+  const now = Date.now();
+  if (!sampledAt || !view.fetchedAt || Math.floor(sampledAt) > view.fetchedAt || view.fetchedAt > now) return;
+  if ((view.failedAt ?? 0) >= sampledAt) return;
+  const windows = [...view.windows, ...extra];
+  if (!valid(spec, { ...view, primary: true }, windows, now)) return;
+  if (windows.some(({ usedPercent }) => (usedPercent ?? 100) >= cutoff(spec))) return;
+  const weekly = view.windows.find(({ label }) => label === "W");
+  if (!weekly?.resetAt || weekly.period !== WEEK_MS) return;
+  const next = Date.parse(weekly.resetAt);
+  const started = next - WEEK_MS;
+  if (sampledAt - started >= 60_000) return { sampledAt, next, started };
+}
+
+export async function refills() {
+  const checks = await Promise.all(
+    [openai, openaiTrend].map(async (spec) => {
+      const view = await inspectProviderCache(spec.id, spec.staleAfterMS);
+      if (!view.account || view.issue || view.error) return;
+      const sample = weeklySample(spec, view);
+      if (!sample) return;
+      const { sampledAt, next, started } = sample;
+      const state = stateFor(view.account, spec);
+      if (state.spec.id !== spec.id) return;
+      cached(state, view, spec);
+      return (at: number, reset: number) => {
+        if (started <= at + 1000 || Date.now() - sampledAt >= spec.staleAfterMS || next - reset < resetTolerance)
+          return;
+        const room = capacity(state, spec.staleAfterMS);
+        if (!room.open || !room.left || state.invalidated || state.limit || state.checked < sampledAt) return;
+        const live = state.windows.get("W")?.reset;
+        if (live && Math.abs(live - next) <= 1000) return Math.floor(sampledAt);
+      };
+    }),
+  );
+  return (at: number, reset: number) => {
+    if (reset <= Date.now() || reset - at <= 5 * HOUR_MS) return;
+    return Math.max(...checks.map((check) => check?.(at, reset) ?? 0)) || undefined;
+  };
 }
 
 export async function survey(logins: { spec: Spec; account?: string }[] = [{ spec: openai }, { spec: openaiTrend }]) {

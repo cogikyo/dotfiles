@@ -938,6 +938,7 @@ export default Plugin.define({
         types: [
           ...events,
           "rpc.question.changed",
+          "rpc.usage.updated",
           "session.inbox.enqueued",
           "session.created",
           "session.model.selected",
@@ -954,6 +955,10 @@ export default Plugin.define({
         ],
         signal: controller.signal,
       })) {
+        if (event.type === "rpc.usage.updated") {
+          restarts.refill.refresh();
+          continue;
+        }
         if (questionChange(event)) {
           if (event.location.directory === ctx.location.directory) void restarts.resume(event.data.root, event.data.id);
           continue;
@@ -968,11 +973,13 @@ export default Plugin.define({
           continue;
         if (event.type === "session.deleted") {
           const { sessionID } = event.data;
+          restarts.refill.track(sessionID);
           restarts.cancel(sessionID);
           void serial(sessionID, () => posted.forget(sessionID));
           continue;
         }
         if (event.type === "session.metadata.updated") {
+          if (restarts.refill.track(event.data.sessionID, event.data.metadata)) restarts.refill.refresh();
           restarts.cancel(event.data.sessionID);
           if (event.data.metadata.waitInput) void restarts.resume(event.data.sessionID);
         }

@@ -2802,7 +2802,8 @@ Only Cullyn can answer.
 
 - **Switch** continues this session now, even if pinned or partway through a step.
   This choice doesn't change its saved model preference.
-- **Wait**, dismissal and leaving the card open all keep the wait without starting a turn.
+- **Wait**, dismissal or a custom reply keeps the original alarm and rules out an early restart.
+- **Leaving the card open** lets Astra resume if its weekly limit resets early.
 - **Changing the model** in the picker or through the Dashboard also continues the session.
   A change to effort or account alone leaves it waiting.
 
@@ -2810,6 +2811,20 @@ Only Cullyn can answer.
 It sets a [wait alarm](#work-waits) about a minute after the reset.
 If the reset time is unknown, the card says so.
 A retry delay alone cannot set a wake time.
+
+**Astra can resume on the same model before the alarm**, including when no card was offered.
+On reload and usage updates, `sessions/refill.ts` checks automatic waits across directories.
+The original reset must have been more than five hours away, so it couldn't be the five-hour limit.
+One login needs a complete reading less than two minutes old and a reset at least ten minutes later than forecast.
+The new week must have begun after the wait started and at least a minute before the reading.
+An unused login whose reset stays seven days away cannot trigger a restart.
+The [OpenAI guard](#openai-guard) must still show room in every window on that login.
+Otherwise the alarm stands.
+
+If the model changes during release, the session continues once on the new model.
+The plugin saves the restart before it removes the alarm and closes the card.
+If cleanup or delivery fails, it retries on reload or on a usage update after a minute.
+If the restart itself hits another quota limit, the new wait keeps its alarm.
 
 When no alternative is open, the plugin rechecks at the first known pick reset before that alarm.
 The recheck can open a card without starting a turn.

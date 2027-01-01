@@ -252,7 +252,7 @@ export function timers(
   const write = async (
     session: Session,
     metadata: Session["metadata"],
-    { title, check }: { title?: string; check?: () => void } = {},
+    { title, check, refill }: { title?: string; check?: () => void; refill?: Release["refill"] } = {},
   ) => {
     const sessionID = session.id;
     const previous = parked(session.metadata);
@@ -279,6 +279,7 @@ export function timers(
       if (timer && timer !== timerOf(previous)) await remove(sessionID, next, timerOf(previous)).catch(fail);
       throw error;
     }
+    if (refill) return;
     await remove(sessionID, previous, timerOf(next)).catch(fail);
     if (previous?.wake.kind === "wait") await dismiss(session);
   };
@@ -487,7 +488,7 @@ export function timers(
       }
     }
     if (options.wake) rest.parkWake = options.wake;
-    await write(session, rest, { title: options.title });
+    await write(session, rest, { title: options.title, refill: options.wake?.refill });
     const ends = current?.check !== undefined && !options.user && !options.fork;
     if (ends && current.wake.kind === "blocked" && current.wake.request)
       receipts(store)?.withdraw(current.wake.request);
@@ -584,5 +585,16 @@ export function timers(
     await Promise.all(rows.map(({ id }) => serial(id, () => reconcile(id)).catch(fail)));
   };
 
-  return { set, clear, context, stop, adopt };
+  const retire = async (sessionID: string, { timer, offer }: NonNullable<Release["refill"]>) => {
+    const matched = opened(store, (db) =>
+      db
+        .query(`
+      SELECT 1 FROM automation WHERE id=? AND name=? AND session_id IS NULL AND action ->> '$.to.session'=?`)
+        .get(timer, waitName, sessionID),
+    );
+    if (matched) await ctx.experimental.automation.delete({ automationID: timer });
+    if (offer) await ctx.rpc(questions).quota({ sessionID, id: offer });
+  };
+
+  return { set, clear, context, stop, adopt, retire };
 }

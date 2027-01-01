@@ -545,6 +545,11 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     serial<Settled>(id, async (): Promise<Settled> => {
       const question = await book.load(id);
       if (!question || (asker !== undefined && question.asker !== asker)) return { gone: true };
+      if ("quota" in question.call && question.state === "open") {
+        const session = await find(question.asker);
+        const input = session && quotaWait(session)?.input;
+        if (input?.offer?.id !== id || input.quota !== question.call.messageID) return { gone: true };
+      }
       const [found] = await view([question]);
       if (!found) return { gone: true };
       const decision = decide(question);

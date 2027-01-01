@@ -3,12 +3,14 @@ import type { RpcCallContext } from "@opencode/plugin/promise/rpc";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Schema } from "effect";
 import { opened } from "../mail/store.ts";
+import { QuestionID } from "../question/rpc.ts";
 import { hiddenRoot } from "./choices.ts";
 import { frozen, halts } from "./hold.ts";
 import { inventory } from "./inventory.ts";
 import { waiting } from "./quota.ts";
 import { parked, type Park } from "./park.ts";
 import { release } from "./proof.ts";
+import { interrupted } from "./refill.ts";
 import { missing } from "./request.ts";
 import { active, eligible, kind, leads, roles } from "./roles.ts";
 import type { api, Unpark } from "./rpc.ts";
@@ -28,6 +30,9 @@ export const Wake = Schema.Struct({
   text: Schema.String,
   yields: Schema.optional(Schema.Boolean),
   quota: Schema.optional(Schema.Boolean),
+  refill: Schema.optional(
+    Schema.Struct({ quota: Schema.String, timer: Schema.String, offer: Schema.optional(QuestionID) }),
+  ),
   at: Schema.optional(Schema.Finite),
 });
 export type Wake = typeof Wake.Type;
@@ -39,9 +44,10 @@ const receipt = (table: "session_message" | "session_inbox", column: "data" | "p
     AND ${column} ->> '$.metadata.source' = 'park' AND ${column} ->> '$.metadata.state' = 'released'
     AND ${column} ->> '$.metadata.parkedAt' = ?2`;
 const sent = `${receipt("session_message", "data")} UNION ALL ${receipt("session_inbox", "payload")} LIMIT 1`;
-const unsent = "SELECT id FROM session_v2 WHERE parent_id IS NULL AND metadata ->> '$.parkWake.by' = id";
+const unsent = `SELECT id FROM session_v2 WHERE parent_id IS NULL AND metadata ->> '$.parkWake.by' = id
+  AND metadata -> '$.parkWake.refill' IS NULL`;
 
-type Ending = { by: string; from?: string; why?: string; role?: string; own?: true };
+type Ending = { by: string; from?: string; why?: string; role?: string; own?: true; refill?: Wake["refill"] };
 type Clear = { expectedAt?: number; evidence?: string; requested: () => boolean };
 
 const notice = (park: Park, { by, why, role }: Ending) => {
@@ -62,7 +68,7 @@ const named = (session: Session) => {
 const locked = (held: boolean) =>
   held ? " Its workflow steps stay frozen until Cullyn's input or until he starts a workflow." : "";
 
-const pending = ({ id, metadata }: Session) => {
+export const pending = ({ id, metadata }: Pick<Session, "id" | "metadata">) => {
   const wake = metadata?.parkWake;
   return valid(wake) && wake.by === id ? wake : undefined;
 };
@@ -83,6 +89,11 @@ export function releases(
 
   const stopped = (session: Session) => !!opened(store, (db) => halts(db, session));
 
+  const ready = (session: Session, wake: Wake) => {
+    if (wake.refill) return interrupted(store, session, wake.refill.quota, wake.parkedAt);
+    return !(wake.yields && stopped(session)) && (!wake.quota || (!session.revert && resumable(store, session)));
+  };
+
   const visible = (...sessions: Session[]) => {
     const { roots } = inventory(store);
     return sessions.every(({ id }) => roots.has(id));
@@ -92,9 +103,14 @@ export function releases(
     const sessionID = session.id;
     const wake = pending(session);
     if (!wake) return;
-    const { id, from, parkedAt, held, text, yields } = wake;
+    const { id, from, parkedAt, held, text } = wake;
+    if (wake.refill) {
+      await parking.retire(sessionID, wake.refill);
+      session = await ctx.session.get({ sessionID });
+      if (pending(session)?.id !== id) return;
+    }
     const owed = eligible(session) && session.metadata?.park === undefined && !delivered(sessionID, parkedAt);
-    if (owed && !(yields && stopped(session)) && (!wake.quota || (!session.revert && resumable(store, session)))) {
+    if (owed && ready(session, wake)) {
       if (from && (hiddenRoot(store, from) || hiddenRoot(store, sessionID)))
         throw new Error("session_park: the park ended, but its wake is unsent, because one of the sessions is hidden");
       await ctx.session.synthetic({
@@ -102,7 +118,7 @@ export function releases(
         id,
         text,
         description: "Unparked",
-        metadata: { source: "park", state: "released", parkedAt, held },
+        metadata: { source: "park", state: "released", parkedAt, held, ...(wake.refill && { refill: true }) },
         resume: true,
       });
     }
@@ -112,7 +128,7 @@ export function releases(
 
   const end = async (session: Session, parkedAt: number, ending: Ending) => {
     const sessionID = session.id;
-    const { by, from, role, own } = ending;
+    const { by, from, role, own, refill } = ending;
     const earlier = delivered(sessionID, parkedAt);
     if (earlier) return { held: earlier.held === "true" };
     const unfinished = pending(session);
@@ -137,10 +153,11 @@ export function releases(
       yields: !own,
       at: Date.now(),
       ...(message && { quota: true }),
+      ...(refill && { refill }),
     };
     const evidence = role ? `${by} made this session ${role}` : `${by} unparked it`;
     await parking.clear(session, { evidence: from ? undefined : evidence, wake });
-    await finish(await ctx.session.get({ sessionID }));
+    if (!refill) await finish(await ctx.session.get({ sessionID }));
     return { held };
   };
 
@@ -235,6 +252,10 @@ export function releases(
     clear,
     assigned,
     adopt,
+    pending,
+    finish,
+    refilled: (session: Session, at: number, refill: NonNullable<Wake["refill"]>) =>
+      end(session, at, { by: "Astra's quota refill", refill }),
     switched: (session: Session, at: number) => end(session, at, { by: "The model change" }),
   };
 }
