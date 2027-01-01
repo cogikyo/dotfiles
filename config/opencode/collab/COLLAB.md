@@ -604,5 +604,6 @@ Cullyn:
 - writes and prefers Go for most work.
 - is open to agent-maintained Rust when nothing fits off the shelf, while Go still wins when apt.
 - uses TypeScript only when the project demands it.
-- likes Python for one-off data science, complex scripts, and short-lived experiments.
+- wants Blood for anything new you'd otherwise write in Python, including throwaway scripts.
+  - Use Python only when something concrete requires it, such as a Python-only library.
 - will swear, get upset, or SHOUT to make retroactives and signals for improvements easier to identify.
