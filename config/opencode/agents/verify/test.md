@@ -28,6 +28,7 @@ Apply `falsify` before choosing or running verification commands.
 > [!IMPORTANT] Approved targets only
 >
 > Build and run only the **targets the parent approved**, plus your own temporary tests.
+> Even in a temporary test, get explicit approval before deliberately stressing a shared resource.
 
 - Return a **question** before broadening a targeted build to the whole module.
 - **Shell chains, pipelines, redirects, and command substitution** are fine when they help run or inspect approved checks.

@@ -31,9 +31,15 @@ Apply **Falsify** and check that the test fails for the intended reason.
 - **One known bug:** use one example.
 - **Few possible inputs:** list them in a table or try them all.
 - **Cached, optimized or rewritten code:** compare it with the simple version.
+- **Slow responses:** inject a delay or replay a trace.
+  Report what the simulation leaves untested.
 - **Order, restarts or retries:** replay event orders with a fake clock and injected failures.
   Generate sequences only when a table won't do.
   Print the seed on failure and keep the failing sequence as a plain example.
+
+A private directory isolates files but still shares the disk.
+Get explicit approval before deliberately stressing a shared resource.
+Ordinary checks need no extra approval.
 
 Never touch live state, including real sessions, services or saved settings.
 Never sleep on a real clock when a fake one works.
