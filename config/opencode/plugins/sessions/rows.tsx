@@ -198,7 +198,7 @@ function byRoot<T>(
   ids: () => readonly string[],
   load: (roots: readonly string[]) => Promise<ReadonlyMap<string, T>>,
   events: readonly RootEvent[],
-): (sessionID: string) => T | undefined {
+) {
   const [found, setFound] = createSignal<ReadonlyMap<string, T>>(new Map());
   const roots = sorted(ids);
   const issued = new Map<string, number>();
@@ -261,7 +261,7 @@ function byRoot<T>(
     offs.forEach((off) => off());
     timers.forEach(clearTimeout);
   });
-  return (sessionID) => found().get(sessionID);
+  return { get: (sessionID: string) => found().get(sessionID), refresh: all };
 }
 
 const stopEvents: readonly RootEvent[] = [
@@ -289,7 +289,7 @@ export const stopped = (context: Context, ids: () => readonly string[]): Stopped
         .stops({ roots })
         .then((stops) => new Map(stops.map(({ root, ...stop }) => [root, stop]))),
     stopEvents,
-  );
+  ).get;
 
 const asideEvents: readonly RootEvent[] = [
   "session.inbox.enqueued",
@@ -313,7 +313,35 @@ export function setAside(context: Context, ids: () => readonly string[]): SetAsi
         .then((hits) => new Map(hits.map((id) => [id, true] as const))),
     asideEvents,
   );
-  return (sessionID) => !!has(sessionID);
+  return (sessionID) => !!has.get(sessionID);
+}
+
+export function jobs(context: Context, ids: () => readonly string[]) {
+  const has = byRoot(
+    context,
+    ids,
+    (roots) =>
+      context.client
+        .rpc(sessions)
+        .jobs({ roots })
+        .then((hits) => new Map(hits.map((id) => [id, true] as const))),
+    ["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"],
+  );
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  const off = context.data.on("experimental.job.updated", ({ data: { info } }) => {
+    if (info.kind === "subagent" || (info.kind === "shell" && info.persistent)) return;
+    pending ??= setTimeout(() => {
+      pending = undefined;
+      has.refresh();
+    }, 500);
+  });
+  const timer = setInterval(has.refresh, 60_000);
+  onCleanup(() => {
+    off();
+    clearTimeout(pending);
+    clearInterval(timer);
+  });
+  return has.get;
 }
 
 export const running = (context: Context, sessionID: string) =>

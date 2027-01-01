@@ -2380,6 +2380,10 @@ Both pickers group open sessions by the first matching state:
 - **Stale:** seven days or older. PM reassesses or respawns these manually except for [Owners and PMs](#owner-and-pm-checks).
 - **Snoozing:** quiet members of a [Project Snooze](#project-snooze), even after coordination mail.
 
+Both pickers and Lab move an otherwise idle session to **Running** while it or a visible descendant has a background job.
+The session stays idle between turns and returns to **Idle** after 24 hours without a root turn, even if the job is still running.
+Persistent shells, subagent jobs, timers and automations don't count.
+
 Press `ctrl+e` to expand or collapse the decision counts.
 `tab` filters by each present kind in order: Done, Permission, Publish, Workflow, Park, Write-up, Question, Safety stop, then clears.
 Each form and permission counts once. Search also matches decision words, group and details.

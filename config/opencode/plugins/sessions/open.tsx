@@ -14,6 +14,7 @@ import { eligible, taskRole } from "./roles.ts";
 import {
   idle,
   inbox,
+  jobs,
   limited,
   located,
   order,
@@ -238,6 +239,7 @@ function createExtras(picker: Picker, kind: Kind, all: () => Session[], live: ()
         interrupted: reviews(context, roots),
         stops: stopped(context, roots),
         aside: setAside(context, roots),
+        job: jobs(context, roots),
       };
     });
   });
@@ -253,6 +255,7 @@ function createExtras(picker: Picker, kind: Kind, all: () => Session[], live: ()
     interrupted: (id: string) => data()?.interrupted(id),
     stops: (id: string) => data()?.stops(id),
     aside: (id: string) => !!data()?.aside(id),
+    job: (id: string) => !!data()?.job(id),
   };
 }
 
@@ -298,7 +301,7 @@ export async function open(picker: Picker, kind: Kind) {
     void source.load();
     const list = createMemo(() => all().filter(scoped));
     const live = createMemo(() => (here ? list().filter(eligible) : list()));
-    const { needs, mailed, near, limits, linked, rank, marker, interrupted, stops, aside } = createExtras(
+    const { needs, mailed, near, limits, linked, rank, marker, interrupted, stops, aside, job } = createExtras(
       picker,
       kind,
       all,
@@ -420,7 +423,8 @@ export async function open(picker: Picker, kind: Kind) {
       const reviewing = new Set<string>();
       const resting = (session: Session): Group => {
         const role = taskRole(session);
-        return (role === "task" || role === "none") && aside(session.id) ? "Set aside" : "Idle";
+        if ((role === "task" || role === "none") && aside(session.id)) return "Set aside";
+        return job(session.id) ? "Running" : "Idle";
       };
       const sort = (session: Session): Group => {
         const project = picker.projects(session.id);

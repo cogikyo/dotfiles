@@ -25,6 +25,7 @@ import { applyDefault, modelChanged, newRole } from "./defaults.ts";
 import { opener } from "./handoff.ts";
 import { inventory, waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
+import { jobs } from "./jobs.ts";
 import { readKpis } from "./kpis.ts";
 import { read } from "./messages.ts";
 import { catalog, models, orchestratorDefault, select, setModel, setOrchestratorDefault } from "./model.ts";
@@ -532,6 +533,7 @@ export default Plugin.define({
       limited: async ({ roots }) => limited(store, roots),
       stops: async ({ roots }) => stops(store, roots),
       aside: async ({ roots }) => aside(store, roots),
+      jobs: async ({ roots }) => jobs(store, roots),
       opening: async ({ root, idle }) => opening(store, root, idle),
       waits: async () => waits(store),
       catalog: () => catalog(ctx),
