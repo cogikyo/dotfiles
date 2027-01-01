@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { usageProviders } from "./providers.ts";
-import { normalizePercent, num, record, text, WEEK_MS, type Json } from "./types.ts";
-import type { ProviderAdapter, ProviderUsage, UsageWindow } from "./types.ts";
+import { normalizePercent, num, record, tally, text, WEEK_MS, type Json } from "./types.ts";
+import type { HeldReset, ProviderAdapter, ProviderUsage, Resets, UsageWindow } from "./types.ts";
 
 const { id, label, staleAfterMS } = usageProviders.xai;
 
@@ -24,8 +24,10 @@ export const xaiUsage: ProviderAdapter = {
 };
 
 async function load(): Promise<ProviderUsage> {
-  const [cli, bot] = await Promise.all([loadCli(), grokBot()]);
-  return cli.windows.length ? usage([...cli.windows, ...bot]) : cli;
+  const [cli, pool] = await Promise.all([loadCli(), botPool()]);
+  if (!cli.windows.length) return cli;
+  const live = pool?.state === "live" ? pool : undefined;
+  return { ...cli, windows: [...cli.windows, grokBot(live)], resets: banked(record(live?.bankedResets)) };
 }
 
 async function loadCli(): Promise<ProviderUsage> {
@@ -53,12 +55,30 @@ function usage(windows: UsageWindow[], note?: string, noteKind?: ProviderUsage["
 // G reads the X account's Grok Bot app panel through bot.ts, not the Grok CLI billing API.
 const GROK_BOT = path.resolve(import.meta.dirname, "..", "..", "skills", "orchestration", "grok-bot", "bot.ts");
 
-async function grokBot(): Promise<UsageWindow[]> {
-  const pool = await botPool();
-  if (pool?.state !== "live") return [{ label: "G" }];
-  return [
-    { label: "G", usedPercent: botPercent(num(pool.percentUsed)), resetAt: msTime(pool.nextResetMs), period: WEEK_MS },
-  ];
+function grokBot(pool: Json | undefined): UsageWindow {
+  if (!pool) return { label: "G" };
+  return {
+    label: "G",
+    usedPercent: botPercent(num(pool.percentUsed)),
+    resetAt: msTime(pool.nextResetMs),
+    period: WEEK_MS,
+  };
+}
+
+function banked(resets: Json | undefined): Resets {
+  const unread = { held: [], note: "unread: unavailable" };
+  const count = num(resets?.count);
+  const expiries = resets?.expiriesMs;
+  if (count === undefined || !Number.isSafeInteger(count) || !Array.isArray(expiries) || expiries.length > count)
+    return unread;
+  const held: HeldReset[] = [];
+  for (const ms of expiries) {
+    const expiresAt = Number.isSafeInteger(ms) && new Date(ms).toJSON();
+    if (!expiresAt) return unread;
+    held.push({ kind: "full", count: 1, expiresAt });
+  }
+  if (count > held.length) held.push({ kind: "full", count: count - held.length });
+  return { held: tally(held), fetchedAt: Date.now() };
 }
 
 async function botPool() {

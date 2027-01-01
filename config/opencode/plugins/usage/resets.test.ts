@@ -1,10 +1,13 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { heldResets } from "./anthropic.ts";
+import { cursorUsage } from "./cursor.ts";
 import { creditResets, reusable } from "./openai.ts";
 import { renderProviderStatus } from "./status.ts";
 import { num, record, type HeldReset, type Json } from "./types.ts";
+import { xaiUsage } from "./xai.ts";
 
 const NOW = Date.parse("2026-12-03T21:00:00Z");
 
@@ -83,11 +86,143 @@ describe("OpenAI reset credits", () => {
   });
 });
 
-function status(held: HeldReset[]) {
+const unread = { held: [], note: "unread: unavailable" };
+const expiresAt = "2026-12-10T21:00:00.000Z";
+
+test("Cursor lists resets for the cached team without losing usage on a bad reply", async () => {
+  using key = spyOn(fs, "readFile");
+  key.mockResolvedValue("fixture");
+  let teams = [{ id: 42 }];
+  let lookups = 0;
+  const headers: (string | null)[] = [];
+  let list = Response.json({});
+  let expired = false;
+  const network: { fetch(url: string, init: RequestInit): Promise<Response> } = globalThis;
+  using dashboard = spyOn(network, "fetch");
+  dashboard.mockImplementation(async (url, init) => {
+    switch (url.split("/").at(-1)) {
+      case "exchange_user_api_key":
+        return Response.json({ accessToken: "fixture" });
+      case "GetCurrentPeriodUsage":
+        return Response.json(
+          { planUsage: { autoPercentUsed: 10, apiPercentUsed: 20 } },
+          { status: expired ? 401 : 200 },
+        );
+      case "GetSandUsageStatus":
+        return Response.json({ usagePercent: 30 });
+      case "GetTeams":
+        lookups++;
+        return Response.json({ teams });
+      case "ListSandBankedResets":
+        headers.push(new Headers(init.headers).get("x-cursor-team-id"));
+        return list;
+      default:
+        throw new Error("unexpected dashboard request");
+    }
+  });
+
+  expect((await cursorUsage.load()).resets).toEqual({ held: [], fetchedAt: expect.any(Number) });
+  const createdAt = "2026-11-30T00:00:00Z";
+  list = Response.json({
+    resets: [
+      { id: 1, createdAt, expiresAt },
+      { id: 2, createdAt, expiresAt },
+      { id: 3, createdAt },
+    ],
+  });
+  const held = (await cursorUsage.load()).resets?.held;
+  expect(held).toEqual([
+    { kind: "full", count: 2, expiresAt },
+    { kind: "full", count: 1 },
+  ]);
+  expect(status(held ?? [], Date.parse(expiresAt))).toContain("resets: full=1");
+  expect(lookups).toBe(1);
+  expect(headers).toEqual(["42", "42"]);
+
+  async function checkFailure(reply: Response) {
+    list = reply;
+    const usage = await cursorUsage.load();
+    expect(usage.windows.map((w) => w.usedPercent)).toEqual([10, 20, 30]);
+    expect(usage.resets).toEqual(unread);
+  }
+  await checkFailure(new Response(null, { status: 403 }));
+  await checkFailure(Response.json({ resets: [{}] }));
+  await checkFailure(Response.json(null));
+
+  async function expire() {
+    expired = true;
+    await cursorUsage.load();
+    expired = false;
+    headers.length = 0;
+  }
+  await expire();
+  teams = [{ id: 42 }, { id: 43 }];
+  expect((await cursorUsage.load()).resets).toEqual(unread);
+  expect(lookups).toBe(2);
+  expect(headers).toEqual([]);
+  await expire();
+  teams = [];
+  list = Response.json({ resets: [] });
+  expect((await cursorUsage.load()).resets).toEqual({ held: [], fetchedAt: expect.any(Number) });
+  expect(headers).toEqual([null]);
+  await expire();
+});
+
+async function loadXai(pool: Json) {
+  const auth = { "https://auth.x.ai::fixture": { key: "fixture", expires_at: "2099-01-01T00:00:00Z" } };
+  using file = spyOn(fs, "readFile");
+  file.mockResolvedValue(JSON.stringify(auth));
+  using billing = spyOn(globalThis, "fetch");
+  billing
+    .mockResolvedValueOnce(Response.json({ creditUsagePercent: 20 }))
+    .mockResolvedValueOnce(Response.json({ used: 1, monthlyLimit: 10 }));
+  const runner: { spawn(cmd: string[]): Pick<Bun.Subprocess, "stdout" | "exited"> } = Bun;
+  using bot = spyOn(runner, "spawn");
+  bot.mockReturnValue({
+    stdout: new Blob([JSON.stringify([{ pool: "x", ...pool }])]).stream(),
+    exited: Promise.resolve(0),
+  });
+  return await xaiUsage.load();
+}
+
+describe("xAI personal Grok Bot resets", () => {
+  const ms = Date.parse(expiresAt);
+  test.each([
+    [0, [], []],
+    [2, [], [{ kind: "full", count: 2 }]],
+    [
+      3,
+      [ms, ms],
+      [
+        { kind: "full", count: 2, expiresAt },
+        { kind: "full", count: 1 },
+      ],
+    ],
+  ] satisfies [number, number[], HeldReset[]][])(
+    "groups %i resets by expiry, including undated ones",
+    async (count, expiriesMs, held) => {
+      const usage = await loadXai({ state: "live", percentUsed: 30, bankedResets: { count, expiriesMs } });
+      expect(usage.resets).toEqual({ held, fetchedAt: expect.any(Number) });
+    },
+  );
+
+  test.each([
+    { state: "down" },
+    { state: "unresponsive" },
+    { state: "live", percentUsed: 30, bankedResets: null },
+    { state: "live", percentUsed: 30, bankedResets: { count: 1, expiriesMs: [9e15] } },
+  ])("preserves usage with unread resets: %j", async (pool) => {
+    const usage = await loadXai(pool);
+    expect(usage.windows.map((w) => w.usedPercent)).toEqual([20, 10, pool.percentUsed]);
+    expect(usage.resets).toEqual(unread);
+  });
+});
+
+function status(held: HeldReset[], now = NOW) {
   return renderProviderStatus(
     "OpenAI",
     { fetchedAt: NOW, ageMS: 0, windows: [], resets: { held, fetchedAt: NOW } },
-    NOW,
+    now,
   );
 }
 

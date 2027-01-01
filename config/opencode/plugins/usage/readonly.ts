@@ -4,6 +4,7 @@ import path from "node:path";
 const root = import.meta.dirname;
 const named = [
   /reset[\W_]*rat[e][\W_]*limit/gi,
+  /(?:redee[m]|us[e])[\W_]*(?:(?:sand|cursor)[\W_]*)?banked[\W_]*reset/gi,
   /\bconsum[e]\b/gi,
   /\bat[\W_]*wal[l]\b/gi,
   /\bstarry[\W_]*waterfal[l]\b/gi,

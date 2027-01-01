@@ -45,7 +45,7 @@ bun ~/.config/opencode/skills/orchestration/grok-bot/bot.ts [--pool trend|x] <co
 ```
 
 - `pools` prints each pool's port, state, weekly usage, and account, then the pool `ask` would pick.
-- `pools --json` prints per-pool usage and on-demand spend as JSON for the usage plugin; keep its field names stable.
+- `pools --json` prints usage, on-demand spend and banked resets per pool for the usage plugin; keep its field names stable.
 - `roster` lists bot names and titles from every live pool, tagged with the pool.
 - `read <bot> [count]` reads the recent transcript, with 20 entries by default.
 - `ask <bot> <prompt | -> [timeout-seconds]` sends a prompt and streams replies until the app reports no active run or background task and the transcript settles; start with an idle bot and send nothing else to it meanwhile.

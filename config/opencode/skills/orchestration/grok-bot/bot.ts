@@ -424,16 +424,28 @@ function rate(page: Page, ms = CALL_MS): Promise<Rating> {
   }));
 }
 
-function onDemand(page: Page, ms: number) {
-  return call(page, "getCursorUsageSummary", ms, (got): OnDemand | null => {
-    const spend = record(got?.onDemand);
-    if (!spend) return null;
-    return {
-      usedCents: finite(spend.usedCents),
-      limitCents: finite(spend.limitCents),
-      resetMs: finite(spend.resetTimestampMs),
-    };
-  });
+function onDemand(spend?: Record<string, unknown>): OnDemand | null {
+  if (!spend) return null;
+  return {
+    usedCents: finite(spend.usedCents),
+    limitCents: finite(spend.limitCents),
+    resetMs: finite(spend.resetTimestampMs),
+  };
+}
+
+function bankedResets(got?: Record<string, unknown>) {
+  if (got?.isUnified !== true) return null;
+  const { availableBankedResetCount: count = 0, bankedResetExpiriesMs: expiriesMs = [] } = got;
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return null;
+  if (!Array.isArray(expiriesMs) || expiriesMs.length > count || !expiriesMs.every(Number.isSafeInteger)) return null;
+  return { count, expiriesMs };
+}
+
+function summary(page: Page, ms: number) {
+  return call(page, "getCursorUsageSummary", ms, (got) => ({
+    onDemand: onDemand(record(got?.onDemand)),
+    bankedResets: bankedResets(got),
+  }));
 }
 
 function account(page: Page, ms: number) {
@@ -528,18 +540,26 @@ async function pools(probes: Probe[], flag?: string) {
     probes.map(async (p) => {
       const base = { pool: p.pool, port: POOLS[p.pool].port, state: p.state };
       if (p.state !== "live") {
-        const row = { ...base, account: null, percentUsed: null, nextResetMs: null, onDemand: null, error: p.error };
+        const row = {
+          ...base,
+          account: null,
+          percentUsed: null,
+          nextResetMs: null,
+          onDemand: null,
+          bankedResets: null,
+          error: p.error,
+        };
         return { row, rating: undefined };
       }
       const ms = started + POOLS_MS - Date.now();
-      const [rating, demand, email] = await Promise.all([rate(p.page, ms), onDemand(p.page, ms), account(p.page, ms)]);
+      const [rating, details, email] = await Promise.all([rate(p.page, ms), summary(p.page, ms), account(p.page, ms)]);
       const usage = "value" in rating ? rating.value : { percentUsed: null, nextResetMs: null };
-      const errors = [rating, demand, email].flatMap((r) => ("error" in r ? [r.error] : []));
+      const errors = [rating, details, email].flatMap((r) => ("error" in r ? [r.error] : []));
       const row = {
         ...base,
         account: "value" in email ? email.value : null,
         ...usage,
-        onDemand: "value" in demand ? demand.value : null,
+        ...("value" in details ? details.value : { onDemand: null, bankedResets: null }),
         error: errors.length ? errors.join("; ") : null,
       };
       return { row, rating: { pool: p.pool, ...rating } };

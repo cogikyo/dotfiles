@@ -1605,12 +1605,19 @@ That estimate waits for 10% of the period from its base. The forecast always use
 
 ### Banked resets
 
-An overclocked Anthropic or OpenAI provider with banked usage resets gets an `R` row: the count per kind and the time to the soonest expiry.
+An overclocked provider with banked usage resets gets an `R` row: the count per kind and the time to the soonest expiry.
 `usage_status` lists each unexpired held reset's kind and expiry whether or not the provider is overclocked, and shows `none` when every reset has expired.
+
 Anthropic reads `cedar_ember` from its usage request with `cedar_ember=1&skip_spend=1`, sent as `claude-cli/<version>` from `claude --version`.
 Any other User-Agent gets a `surface`-ineligible answer, which the row shows as `unread: surface` instead of zero.
 A grant that gives back the weekly limit is a Fable reset; every other grant is a full reset.
 OpenAI counts `available_count` from `wham/usage` and reads expiries from `wham/rate-limit-reset-credits` when that count changes, a cached expiry has passed, or the last read is over an hour old.
+
+`Cursor [Trend]` calls `ListSandBankedResets` with the team ID from `GetTeams`.
+With no team it omits the header, and with several teams it reports `unread`.
+`xAI [Cogikyo]` reads the personal Grok Bot account's count and known expiries from the `x` pool's usage summary.
+A closed app or an unavailable summary shows `unread`.
+The plugin skips Gemini because `agy usage --json` doesn't report banked resets.
 
 The plugin never redeems resets, since redeeming spends one for good.
 `bun run check` runs `usage/readonly.ts`, which scans the whole text of each `usage/` file and ignores case.
