@@ -334,7 +334,13 @@ It answers each input-method `done` with an empty `commit(serial)` so Hyprland a
 hyprd voice                  # pause or resume the cogikyo voice loop
 ```
 
-Super+Shift+' and a click on the voice icon in eww's audio pill both run `hyprd voice`.
+Super+Shift+' runs `hyprd voice`, as does the voice button in eww's audio pill unless it shows the [handset](../ewwd/README.md#voice).
+The handset runs `cogictl voice off --wait=1s` directly so a click just after a call ends cannot start room listening.
+
+If `cogictl voice call` reports `phone` or `unknown`, `hyprd` runs `cogictl voice off --wait=1s` to silence the room and end any phone call, even while the phone reconnects.
+If the controller does not reply within a second, `cogictl` sends pause and hush directly.
+
+With no phone call or an older `cogictl`, the shortcut toggles the room.
 It pauses hearing and hushes speech when cochlea reports `listening` and thalamus does not report `hushed`; otherwise it resumes both.
 Repeated resume requests do nothing while the first is still running.
 

@@ -113,7 +113,7 @@ Brightness changes made outside these actions, such as the brightness keys, open
 | audio     | WirePlumber         | default sink/source volume, mute, identity |
 | snapcast  | snapserver JSON-RPC | connected speakers, volume, and mute       |
 | bluetooth | BlueZ D-Bus         | tracked headphone connection and battery   |
-| voice     | `vagus`, `cogictl`  | hearing, hush, thalamus hold               |
+| voice     | `vagus`, `cogictl`  | hearing, hush, thalamus hold, phone call   |
 | music     | Spotify             | playback, Canvas, history, queue           |
 | network   | /proc/net/dev       | upload/download speeds                     |
 | date      | time                | time, date, clockface icons, weeks alive   |
@@ -138,11 +138,21 @@ The disk gauge updates every second without running `du`.
 
 ### Voice
 
-`voice` publishes `{"mode": ...}` from local-host hearing and hush events, which expire after 25 s.
-Missing hearing gives `down`; non-`listening` modes pass through.
+`voice` publishes `{"mode": ...}` for the voice button in the audio pill.
+Local hearing and hush events expire after 25 s.
+Missing hearing gives `down`, and dictation always gives `dictating`.
 While listening, hush off gives `listening`, hush on gives `hushed`, and missing hush gives `thalamus-held` if thalamus has a hold, otherwise `thalamus-down`.
 The hold comes from `cogictl organ status <host> --json` at startup and every 25 s without hush; failed reads count as no hold.
 A missing `vagus` gives `absent` and the bar hides the icon.
+
+While hearing is paused, `ewwd` checks `cogictl voice call` every 3 s.
+Only a `phone` reply within 2 s shows the handset (`phone`), including while connecting or reconnecting.
+Any other reply, error or timeout gives `paused`.
+Leaving `paused` or losing the hearing signal discards the last reply and any pending check.
+
+The handset shows what a click would stop, not whether the phone microphone is in use.
+It runs `cogictl voice off --wait=1s` even if the call just ended.
+All other voice icons run [`hyprd voice`](../hyprd/README.md#voice).
 
 ### Music
 

@@ -14,13 +14,17 @@ import (
 func Voice() {
 	// The bus wall's resume contract requires this scope name.
 	cmd := exec.Command("systemd-run", "--user", "--scope", "--collect", "--unit=cogikyo-voice", "cogictl", "voice", "on")
-	if organStatus("cochlea") == "listening" && organStatus("thalamus") != "hushed" {
+	out, err := exec.Command("cogictl", "voice", "call").Output()
+	call := strings.TrimSuffix(string(out), "\n")
+	if err == nil && (call == "phone" || call == "unknown") {
+		cmd = exec.Command("cogictl", "voice", "off", "--wait=1s")
+	} else if organStatus("cochlea") == "listening" && organStatus("thalamus") != "hushed" {
 		cmd = exec.Command("cogictl", "voice", "off")
 	}
 	var stderr bytes.Buffer
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	if err != nil && bytes.Contains(stderr.Bytes(), []byte("cogikyo-voice.scope was already loaded")) {
 		// An earlier resume still holds the scope; ignore the repeat.
 		return

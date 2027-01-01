@@ -375,7 +375,7 @@
 
 (defwidget voice []
   (eventbox
-    :onclick "hyprd voice"
+    :onclick {voice-info.mode == "phone" ? "cogictl voice off --wait=1s" : "hyprd voice"}
     :timeout "5s"
     :cursor "pointer"
     (label
@@ -386,6 +386,7 @@
         voice-info.mode == "thalamus-down" ? "󱑽" :
         voice-info.mode == "paused" ? "󰏤" :
         voice-info.mode == "dictating" ? "󰌌" :
+        voice-info.mode == "phone" ? "󰏲" :
         "󰩅"
       }
     )

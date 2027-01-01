@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"dotfiles/cmds/internal/config"
@@ -59,7 +60,18 @@ func (v *Voice) Start(ctx context.Context, notify func(data any)) error {
 
 	var hearing string
 	var hush *bool
-	held := thalamusHeld(ctx, host)
+	var held, phone bool
+	checkHold := func() <-chan bool {
+		result := make(chan bool, 1)
+		go func() { result <- thalamusHeld(ctx, host) }()
+		return result
+	}
+	hold := checkHold()
+	calls := make(chan bool, 1)
+	var probe context.Context
+	var stopProbe context.CancelFunc
+	poll := time.NewTicker(3 * time.Second)
+	defer poll.Stop()
 	hearingStale := time.NewTimer(voiceStale)
 	defer hearingStale.Stop()
 	hushStale := time.NewTimer(voiceStale)
@@ -84,17 +96,50 @@ func (v *Voice) Start(ctx context.Context, notify func(data any)) error {
 			hearing = ""
 		case <-hushStale.C:
 			hush = nil
-			held = thalamusHeld(ctx, host)
+			if hold == nil {
+				hold = checkHold()
+			}
 			hushStale.Reset(voiceStale)
+		case held = <-hold:
+			hold = nil
+		case <-poll.C:
+			if hearing == "paused" && probe == nil {
+				probe, stopProbe = checkPhone(ctx, calls)
+			} else if probe != nil {
+				phone = false
+			}
+		case ok := <-calls:
+			phone = ok && probe.Err() == nil
+			stopProbe()
+			probe = nil
 		}
-		v.publish(notify, voiceMode(hearing, hush, held))
+		if hearing != "paused" {
+			phone = false
+			if probe != nil {
+				stopProbe()
+			}
+		}
+		v.publish(notify, voiceMode(hearing, hush, held, phone))
 	}
 }
 
-func voiceMode(hearing string, hush *bool, held bool) string {
+func checkPhone(ctx context.Context, calls chan<- bool) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	go func() {
+		cmd := exec.CommandContext(ctx, filepath.Join(config.CogikyoBin, "cogictl"), "voice", "call")
+		cmd.WaitDelay = 100 * time.Millisecond
+		out, err := cmd.Output()
+		calls <- err == nil && strings.TrimSuffix(string(out), "\n") == "phone"
+	}()
+	return ctx, cancel
+}
+
+func voiceMode(hearing string, hush *bool, held, phone bool) string {
 	switch {
-	case hearing == "":
+	case hearing == "" || hearing == "phone":
 		return "down"
+	case hearing == "paused" && phone:
+		return "phone"
 	case hearing != "listening":
 		return hearing
 	case hush == nil && held:

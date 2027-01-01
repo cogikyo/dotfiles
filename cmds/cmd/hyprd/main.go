@@ -609,7 +609,7 @@ Dictation:
   hyprd dictate                 Toggle Hex dictation with the pill at the text cursor (pointer fallback)
 
 Voice:
-  hyprd voice                   Pause or resume the cogikyo voice loop
+  hyprd voice                   End a phone call or toggle the cogikyo voice loop
 
 VPN:
   hyprd vpn Trend               Toggle full/split; off goes to full
