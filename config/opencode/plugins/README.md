@@ -363,12 +363,12 @@ Lab can also show the reminder time without listing the recipient.
 Keep `commons.snapshot` for older readers and rollback.
 
 **Changing what Lab can show:** run `bun test plugins/commons/rules.test.ts` from `config/opencode`.
-Include any new visibility or redaction module in the test and update the hash in `commons/rules.json` after review.
-If the change can hide more, raise `version`, even when undoing a change.
-Never reuse a number for different limits.
-Tell GANGLIA BRIDGE and install the new bundle on costello first.
-Check that Lab has applied the tighter rules before landing in dotfiles, then verify the bundle against the landed commit.
-If dotfiles gets ahead, Lab holds both copies and map activity until a matching build reconciles.
+Add any new visibility, filtering or redaction module or declaration to the test.
+If a reviewed change does not alter what Commons shows or hides, update only the test digest in `commons/rules.test.ts` and leave `commons/rules.json` unchanged; test-only edits need no bundle release.
+`rules.hash` in `commons/rules.json` identifies the published rule set for `rules.version`; for a real visibility change, copy the new measured digest into `rules.hash` and update the pin in `rules.test.ts`.
+Never reuse a `version` for different rules, and raise `version` whenever a change can hide more, even on rollback.
+Before landing a real rule change in dotfiles, tell GANGLIA BRIDGE, install the new bundle on costello and check that Lab applied it, then verify the bundle against the landed commit.
+If dotfiles gets ahead of the installed rules, Lab holds both copies and map activity until a matching build reconciles.
 
 ## Mail
 
