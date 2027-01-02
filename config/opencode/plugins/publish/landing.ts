@@ -8,22 +8,24 @@ import { promisify } from "node:util";
 import type { Landing } from "../cleanup/landed.ts";
 import { work as cleanup } from "../cleanup/tool.ts";
 import { temp, within } from "../guard/paths.ts";
-import { type Candidate, contains, env, master, moved, root, uneven } from "../guard/release.ts";
+import { type Candidate, contains, env, master, moved, type Range, root, uneven } from "../guard/release.ts";
 import type { Entry } from "./pending.ts";
 import {
   type Attempt,
   attempt,
+  CheckFailure,
   clean,
   type Failure,
-  files,
   git,
   maxBuffer,
   names,
   reason,
+  recover,
   replay,
   restarts,
   retryTests,
   short,
+  touched,
 } from "./replay.ts";
 
 const run = promisify(execFile);
@@ -110,11 +112,12 @@ async function check(signal: AbortSignal, dir: string) {
       throw new Error(`${path.relative(dir, place)} is a link that leaves the checkout.`);
   await symlink(path.join(root, config, "node_modules"), path.join(cwd, "node_modules"));
   const wrong = await fault(signal, cwd, typecheck);
-  if (wrong) throw new Error(`On today's master, the typecheck ${wrong}`);
+  if (wrong) throw new CheckFailure(`On today's master, the typecheck ${wrong}`);
   return retryTests(() => fault(signal, cwd, tests));
 }
 
-const prepare = Effect.fn("publish.prepare")(function* (local: Candidate) {
+const prepare = Effect.fn("publish.prepare")(function* (original: Candidate, submitted?: Range) {
+  const local = { ...original, ...submitted };
   const onto = yield* attempt(async (signal) => {
     const head = await master(signal);
     if (await moved(signal, local)) throw new Error(`The ${local.branch} tip moved.`);
@@ -122,24 +125,31 @@ const prepare = Effect.fn("publish.prepare")(function* (local: Candidate) {
       throw new Error(`master was rewritten and no longer has ${short(local.base)}.`);
     const odd = await uneven(signal, local);
     if (odd) throw new Error(odd);
+    if (await dirty(signal, original, submitted))
+      throw new Error("The files to land have local changes in ~/dotfiles.");
     return head;
   });
-  if (onto === local.base) return { onto, next: local.tip, remark: undefined };
+  if (!submitted && onto === local.base) return { onto, next: local.tip, remark: undefined };
   return { onto, ...(yield* replay(local, onto, store, check)) };
 });
 
-async function dirty(signal: AbortSignal, { base, tip }: Candidate) {
-  const touched = await files(signal, repo, "diff", "--no-ext-diff", "--no-renames", base, tip);
+async function dirty(signal: AbortSignal, local: Candidate, submitted?: Range) {
+  const paths = await touched(signal, repo, local);
+  if (submitted) for (const file of await touched(signal, repo, submitted)) paths.add(file);
   const flags = ["--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored", "--ignore-submodules=none"];
-  return (await git(signal, repo, ["--literal-pathspecs", "status", ...flags, "--", ...touched])).toString("latin1");
+  return (await git(signal, repo, ["--literal-pathspecs", "status", ...flags, "--", ...paths])).toString("latin1");
 }
 
-export async function settled(local: Candidate, { tip, remark }: Partial<Attempt>): Promise<Outcome> {
+export async function settled(
+  local: Candidate,
+  { tip, remark }: Partial<Attempt>,
+  submitted?: Range,
+): Promise<Outcome> {
   if (!tip) return failed("The server stopped before master moved.");
   const signal = AbortSignal.timeout(60_000);
   const read = async () => {
     if (await contains(signal, await master(signal), tip)) return landed(local, tip);
-    return (await dirty(signal, local)) ? partial(tip) : failed("The landing stopped before master moved.");
+    return (await dirty(signal, local, submitted)) ? partial(tip) : failed("The landing stopped before master moved.");
   };
   return noted(await read().catch(() => unread(tip)), remark);
 }
@@ -192,9 +202,10 @@ async function advance(signal: AbortSignal, onto: string, next: string) {
   if (transaction.status === "rejected") throw transaction.reason;
 }
 
-async function forward(local: Candidate, onto: string, next: string): Promise<Outcome | undefined> {
+async function forward(local: Candidate, onto: string, next: string, submitted?: Range): Promise<Outcome | undefined> {
   const signal = AbortSignal.timeout(90_000);
-  const before = await dirty(signal, local);
+  const before = await dirty(signal, local, submitted);
+  if (submitted && (await moved(signal, { ...local, ...submitted }))) return failed(`The ${local.branch} tip moved.`);
   if (!(await contains(signal, next, onto))) return failed("Not a fast-forward.");
   const tryLock = async (wait: number): Promise<Outcome | undefined> => {
     const error = await advance(signal, onto, next).then(
@@ -204,7 +215,7 @@ async function forward(local: Candidate, onto: string, next: string): Promise<Ou
     try {
       const head = await master(signal);
       if (await contains(signal, head, next)) return landed(local, next);
-      if (!error || before !== (await dirty(signal, local))) return partial(next);
+      if (!error || before !== (await dirty(signal, local, submitted))) return partial(next);
       if (head !== onto) return;
       if (wait > 800 || !locks.some((lock) => error.stderr?.includes(lock)))
         return failed(`Git refused the fast-forward: ${reason(error)}`);
@@ -218,14 +229,15 @@ async function forward(local: Candidate, onto: string, next: string): Promise<Ou
 }
 
 export const land = Effect.fn("publish.land")(
-  function* (local: Candidate, save: (attempt: Attempt) => Effect.Effect<void, unknown>) {
+  function* (local: Candidate, save: (attempt?: Attempt) => Effect.Effect<void, unknown>, submitted?: Range) {
     for (let tries = 0; tries <= restarts; tries++) {
-      const { onto, next, remark } = yield* Effect.interruptible(prepare(local));
-      yield* save({ tip: next, ...(remark && { remark }) });
-      const outcome = yield* attempt(() => forward(local, onto, next));
+      if (tries) yield* save();
+      const { onto, next, remark } = yield* Effect.interruptible(prepare(local, submitted));
+      yield* save({ tip: next, onto, ...(remark && { remark }) });
+      const outcome = yield* attempt(() => forward(local, onto, next, submitted));
       if (outcome) return noted(outcome, remark);
     }
     return failed(`master moved again each time, ${restarts + 1} tries in a row.`);
   },
-  Effect.catch((error) => Effect.succeed(failed(reason(error as Failure)))),
+  Effect.catch((error) => Effect.succeed(recover(error, failed))),
 );

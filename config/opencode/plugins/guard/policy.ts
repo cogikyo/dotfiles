@@ -1162,9 +1162,44 @@ const pullReason =
   "`git pull` merges or rebases as config decides; run `git fetch <remote>`, then rebase onto `<remote>/<branch>`";
 const rebaseReason = "`git rebase -r` (`--rebase-merges`) recreates merge commits; rebase with `--no-rebase-merges`";
 
-export type Landing = { dir?: string; tip: string; publish: boolean };
+export type Landing = {
+  dir?: string;
+  tip: string;
+  publish: boolean;
+  kind?: "merge" | "cherry-pick" | "update-ref";
+  shared?: boolean;
+  stdin?: boolean;
+};
 
-function linear({ args, head, cwd }: Reading): string | Landing | undefined {
+function manualUpdate(sub: string, rest: string[], dir?: string): Landing | Landing[] | undefined {
+  if (sub === "cherry-pick") {
+    const { switches, operands } = parts(rest, [
+      "-m",
+      "--mainline",
+      "-X",
+      "--strategy-option",
+      "--strategy",
+      "--cleanup",
+      "--empty",
+    ]);
+    if (!operands.length || switches.some((flag) => recovery.has(flag) || flag === "--continue" || flag === "--skip"))
+      return;
+    return operands.map((tip): Landing => ({ dir, tip, publish: false, kind: "cherry-pick" }));
+  }
+  if (sub === "update-ref") {
+    const {
+      switches,
+      operands: [ref, tip = ""],
+    } = parts(rest, ["-m"]);
+    if (switches.includes("-d") || switches.includes("--delete")) return;
+    if (switches.includes("--stdin"))
+      return { dir, tip: "", publish: false, kind: "update-ref", shared: true, stdin: true };
+    if (ref === "refs/heads/master" || ref === "master" || ref === "HEAD")
+      return { dir, tip, publish: false, kind: "update-ref", shared: ref !== "HEAD" };
+  }
+}
+
+function linear({ args, head, cwd }: Reading): string | Landing | Landing[] | undefined {
   if (!head) return undefined;
   const { at, dir, configs } = locate(args, cwd);
   const sub = args[at];
@@ -1174,11 +1209,11 @@ function linear({ args, head, cwd }: Reading): string | Landing | undefined {
     const { switches } = parts(rest, ["-s", "-X", "-x", "-C"]);
     return switches.some((flag) => flag === "-r" || abbreviates(flag, ["--rebase-merges"])) ? rebaseReason : undefined;
   }
-  if (sub !== "merge") return undefined;
+  if (sub !== "merge") return manualUpdate(sub, rest, dir);
   const { switches, operands } = parts(rest);
   if (operands.length === 0 && switches.length === 1 && recovery.has(switches[0])) return undefined;
   if (operands.length === 1 && switches.includes("--ff-only") && switches.every((flag) => landing.has(flag)))
-    return { dir, tip: operands[0], publish: configs.includes("opencode.publish") };
+    return { dir, tip: operands[0], publish: configs.includes("opencode.publish"), kind: "merge" };
   return mergeReason;
 }
 
@@ -1617,7 +1652,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   for (const reason of pathCredentials(literalLaunches(source, workdir, !owner), source)) found.add(reason);
   for (const problem of calls.flatMap(dangers)) found.add(problem);
   const merges: Landing[] = [];
-  for (const result of calls.map(linear)) {
+  for (const result of calls.flatMap(linear)) {
     if (typeof result === "string") found.add(result);
     else if (result) merges.push(result);
   }

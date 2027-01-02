@@ -29,6 +29,9 @@ export type Run = {
   closed?: boolean;
 };
 
+export const here = (run: Pick<Run, "ctx">, { directory, workspaceID }: { directory: string; workspaceID?: string }) =>
+  directory === run.ctx.location.directory && workspaceID === run.ctx.location.workspaceID;
+
 export type Entry = {
   context: Pick<Tool.Context, "sessionID" | "messageID" | "id" | "agent">;
   input: Input;

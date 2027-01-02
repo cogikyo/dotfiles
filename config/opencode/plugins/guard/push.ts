@@ -17,7 +17,7 @@ export type Prepared = {
   readonly old?: string;
   readonly base?: string;
 };
-export type Due = Prepared & { readonly replays?: Range };
+export type Due = Prepared & { readonly replays?: Range; readonly onto?: string };
 export type Result = { readonly state: "done" | "failed" | "unknown"; readonly note: string };
 
 const run = promisify(execFile);
@@ -114,7 +114,7 @@ async function moved(push: Prepared) {
   return found.some((address) => address !== endpoint);
 }
 
-async function excess(push: Prepared, replays: Range, onto?: string): Promise<{ now: string } | { problem: string }> {
+async function excess(push: Due, replays: Range, onto?: string): Promise<{ now: string } | { problem: string }> {
   const { dir, remote, endpoint, ref, commit } = push;
   const now = onto ?? (await tip(push));
   if (!now) return { problem: `${endpoint} has no ${ref}.` };
@@ -122,8 +122,8 @@ async function excess(push: Prepared, replays: Range, onto?: string): Promise<{ 
   if (!(await read(signal, dir, "rev-parse", "--verify", "--quiet", `${now}^{commit}`)))
     return { problem: `${ref} on ${remote} is at ${now.slice(0, 12)}, which ${dir} doesn't have. Fetch it first.` };
   const revs = async (...args: string[]) => (await exec(signal, "-C", dir, "rev-list", ...args)).stdout.trim();
-  const count = await revs("--count", `${replays.base}..${replays.tip}`);
-  const extra = (await revs("--reverse", `${commit}~${count}`, `^${now}`)).split("\n").filter(Boolean);
+  const base = push.onto ?? `${commit}~${await revs("--count", `${replays.base}..${replays.tip}`)}`;
+  const extra = (await revs("--reverse", base, `^${now}`)).split("\n").filter(Boolean);
   if (!extra.length) return { now };
   const names = extra.slice(0, 5).map((id) => id.slice(0, 12));
   const list = names.join(", ") + (extra.length > 5 ? ` and ${extra.length - 5} more` : "");

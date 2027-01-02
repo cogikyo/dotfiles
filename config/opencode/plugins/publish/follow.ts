@@ -9,12 +9,14 @@ import { contains, type Range, uneven } from "../guard/release.ts";
 import {
   type Attempt,
   attempt,
+  CheckFailure,
   clean,
   type Failure,
   files,
   git,
   maxBuffer,
   reason,
+  recover,
   replay,
   restarts,
   retryTests,
@@ -70,14 +72,14 @@ async function check(signal: AbortSignal, dir: string) {
     );
   };
   const wrong = await go("build");
-  if (wrong) throw new Error(`On today's master, go build ${wrong}`);
+  if (wrong) throw new CheckFailure(`On today's master, go build ${wrong}`);
   return retryTests(() => go("test"));
 }
 
-async function read(signal: AbortSignal, push: Prepared, approved: Range) {
+export async function head(signal: AbortSignal, push: Prepared, base: string) {
   const onto = await tip(push);
   if (!onto) throw new Error(`${push.endpoint} has no ${push.ref}.`);
-  if (onto === approved.base) return { onto, exact: true };
+  if (onto === base) return onto;
   const flags = [
     "--no-write-fetch-head",
     "--no-tags",
@@ -87,13 +89,20 @@ async function read(signal: AbortSignal, push: Prepared, approved: Range) {
     "--refmap=",
   ];
   await git(signal, push, ["fetch", ...flags, "--", push.endpoint, onto]);
-  if (!(await contains(signal, onto, approved.base, push.dir)))
-    throw new Error(`master was rewritten and no longer has ${short(approved.base)}.`);
+  if (!(await contains(signal, onto, base, push.dir)))
+    throw new Error(`master was rewritten and no longer has ${short(base)}.`);
+  return onto;
+}
+
+async function read(signal: AbortSignal, push: Prepared, approved: Range, verify: boolean) {
+  const onto = await head(signal, push, approved.base);
+  if (onto === approved.base) return { onto, exact: !verify, code: verify };
   const base = await text(signal, push, "merge-base", "--all", approved.tip, onto);
-  if (base === onto) return { onto, exact: true };
+  if (!verify && base === onto) return { onto, exact: true };
   if (base !== approved.base) throw new Error(`master no longer shares the approved base ${short(approved.base)}.`);
   const odd = await uneven(signal, approved, push.dir);
   if (odd) throw new Error(odd);
+  if (verify) return { onto, exact: false, code: true };
   const paths = ["--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none"];
   const log = ["--format=", "--no-notes", "--no-show-signature", "--diff-merges=separate"];
   const touched = await files(signal, push, "log", ...log, ...paths, `${base}..${onto}`);
@@ -101,29 +110,37 @@ async function read(signal: AbortSignal, push: Prepared, approved: Range) {
   return { onto, exact: false, code };
 }
 
-export const due = (push: Prepared, commit: string): Due =>
-  !push.base || commit === push.commit ? push : { ...push, commit, replays: { base: push.base, tip: push.commit } };
+export const due = (push: Prepared, commit: string, onto?: string): Due =>
+  !push.base || commit === push.commit
+    ? push
+    : { ...push, commit, onto, replays: { base: push.base, tip: push.commit } };
 
 const failed = (why: string): Result => ({ state: "failed", note: `Not pushed. ${why}` });
 export const noted = (result: Result, remark?: string): Result =>
   remark ? { ...result, note: `${remark} ${result.note}` } : result;
 
 export const follow = Effect.fn("publish.follow")(
-  function* (push: Prepared & { base: string }, save: (attempt?: Attempt) => Effect.Effect<void, unknown>) {
-    const approved = { base: push.base, tip: push.commit };
+  function* (
+    push: Prepared & { base: string },
+    save: (attempt?: Attempt) => Effect.Effect<void, unknown>,
+    submitted?: Range,
+  ) {
+    const approved = submitted ?? { base: push.base, tip: push.commit };
     for (let tries = 0; tries <= restarts; tries++) {
       if (tries) yield* save();
-      const { onto, exact, code } = yield* Effect.interruptible(attempt((signal) => read(signal, push, approved)));
+      const { onto, exact, code } = yield* Effect.interruptible(
+        attempt((signal) => read(signal, push, approved, !!submitted)),
+      );
       const { next, remark } = exact
         ? { next: approved.tip, remark: undefined }
         : yield* Effect.interruptible(
             turn(replay(approved, onto, path.join(common, "objects"), code ? check : undefined)),
           );
-      yield* save({ tip: next, ...(remark && { remark }) });
-      const result = yield* attempt(() => send(due(push, next), onto));
+      yield* save({ tip: next, onto, ...(remark && { remark }) });
+      const result = yield* attempt(() => send(due(push, next, onto), onto));
       if (result) return noted(result, remark);
     }
     return failed(`master moved again each time, ${restarts + 1} tries in a row.`);
   },
-  Effect.catch((error) => Effect.succeed(failed(error instanceof Error ? reason(error) : String(error)))),
+  Effect.catch((error) => Effect.succeed(recover(error, failed))),
 );

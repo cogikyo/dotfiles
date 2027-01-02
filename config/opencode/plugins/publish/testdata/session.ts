@@ -114,7 +114,7 @@ export function fixture() {
   append("assistant", { agent: "collab" }, context.messageID);
   db.run("INSERT INTO session_part VALUES (?,0,'tool',?)", [context.messageID, JSON.stringify(call)]);
   expect(registerOffer(entry)).toBeTrue();
-  return { db, sessionID, entry, call, append, idle, enqueue };
+  return { db, sessionID, context, entry, call, append, idle, enqueue };
 }
 
 export const words = "Can we run a retro on this? Go ahead and ship it, yes.";
@@ -170,7 +170,7 @@ export function host(entry: Entry) {
     typed: new Map(),
     saves: saves(ctx),
     ships: {
-      ...ships(ctx, stub<Parameters<typeof ships>[1]>({ changed: Effect.void })),
+      ...ships(ctx, stub<Parameters<typeof ships>[1]>({ file, changed: Effect.void })),
       save: (ship: Ship) => Effect.sync(() => void saved.push(ship)),
       drive: () => Effect.void,
     },

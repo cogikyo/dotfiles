@@ -1,3 +1,4 @@
+import type { OpenCodeEvent } from "@opencode/client/effect";
 import { Plugin } from "@opencode/plugin/effect";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Exit, Option, Schedule, Schema, Scope, Stream } from "effect";
@@ -7,6 +8,7 @@ import { candidates } from "../guard/release.ts";
 import { atCall, follows } from "../mail/admission.ts";
 import { beforeOffer } from "../mail/consumer.ts";
 import { located } from "../mail/store.ts";
+import { stopped } from "../sessions/hold.ts";
 import { dispatch } from "../sessions/snooze/ledger.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { check } from "./check.ts";
@@ -24,6 +26,7 @@ import {
   tryReserveAdmission,
 } from "./pending.ts";
 import { adopt, here, recover, take, withdraw } from "./restore.ts";
+import { guest } from "./rebase.ts";
 import { tidy } from "./replay.ts";
 import { detach, finish, idle, suspend } from "./review.ts";
 import { api } from "./rpc.ts";
@@ -42,6 +45,7 @@ const description = [
   "Pass everything that ships together as one set of 1–8 effects in the order they run. The user approves the whole set at once, holds back any item, or asks for changes.",
   "Publish runs approved pushes, local landings and posts itself, one at a time, each only after the last is confirmed, and stops the set at the first failure or doubt.",
   "It hands you an approved deploy or buy to run once; report it with `report` before anything after it starts.",
+  "Only when Publish pauses for a mechanical rebase, submit `rebase: { item, tip, summary }` after rerunning checks. Passing tests alone never prove equivalence. Use `withdraw: true` to abandon a pause or take back an unanswered card. Changes to behavior or risk need fresh approval.",
   "Call it alone and end the turn, unless the result says the running plan already approved the set. An approval covers exactly these effects once; any change needs a new call.",
   "If Cullyn clearly says to ship the whole open set now, use `yes` with his whole message verbatim, including unrelated discussion. Judge intent in context, not by keywords. Never infer approval from a question alone, quoted mention, condition, partial yes, reservation, hold or unclear target. Never use it for sensitive or force pushes, posts, buys, plans or the bare `just send it` shortcut.",
   "A post is the exact text the user will read before approving, so draft it in full. Never post any other way.",
@@ -69,6 +73,29 @@ const events = [
   "location.shutdown",
 ] as const;
 
+type Watched = Extract<OpenCodeEvent, { type: Exclude<(typeof events)[number], "location.shutdown"> }>;
+
+function interrupt(run: Run, event: Watched) {
+  const { sessionID } = event.data;
+  if (!shipping(sessionID)) return;
+  if (event.type === "session.deleted") return run.ships.abandon(sessionID);
+  if (event.type === "session.archived" || event.type === "session.moved")
+    return run.ships.clear(sessionID, "The session was archived or moved.");
+  if (event.type === "session.execution.interrupted")
+    return run.ctx.session.get({ sessionID: event.data.sessionID }).pipe(
+      Effect.flatMap((session) =>
+        stopped(session) && here(run, session.location) ? run.ships.clear(sessionID) : Effect.void,
+      ),
+      Effect.ignore,
+    );
+  if (
+    event.type === "session.inbox.enqueued" &&
+    event.data.item?.type === "user" &&
+    guest(event.data.item.payload?.metadata)
+  )
+    return run.ships.clear(sessionID, "A guest message reached this session.");
+}
+
 export const watch = (run: Run) =>
   run.ctx.event.subscribe({ types: events }).pipe(
     Stream.runForEach((event) =>
@@ -85,8 +112,8 @@ export const watch = (run: Run) =>
         }
         if (event.type === "session.inbox.enqueued" && proof?.messageID === event.data.inboxID)
           proof.admitted = event.data.item?.type === "user" && event.data.item.delivery === "steer";
-        if (event.type === "session.deleted" && shipping(sessionID))
-          yield* run.ships.abandon(sessionID).pipe(Effect.forkIn(run.scope));
+        const clear = interrupt(run, event);
+        if (clear) yield* clear.pipe(Effect.forkIn(run.scope));
         const entry = offers.get(sessionID);
         const messageID = event.type === "session.inbox.enqueued" ? event.data.inboxID : "";
         const typed = run.typed.get(messageID);
@@ -244,11 +271,12 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
 
 const execute = (run: Run) =>
   Effect.fn("publish.execute")(function* (
-    { effects, report, withdraw: back, yes: words }: Call,
+    { effects, report, rebase, withdraw: back, yes: words }: Call,
     context: Tool.Context,
   ) {
     if (effects) return yield* queue(run, { effects }, context);
     if (words) return yield* yes(run, context, words);
+    if (rebase) return yield* run.ships.rebase(context, rebase, run);
     if (back) return yield* withdraw(run, context);
     const { sessionID } = context;
     if (!(yield* run.ships.report(sessionID, report!)))
@@ -281,86 +309,93 @@ const shown = ({ root, callID, form, ended, rows }: Ship) => ({
   })),
 });
 
+const setup = Effect.fn("publish.setup")(function* (ctx: Plugin.Context) {
+  const file = located(ctx.app.channel);
+  const before = yield* snapshot(ctx);
+  let emit = Effect.void;
+  const records = ledger(
+    file,
+    ctx,
+    Effect.suspend(() => emit),
+  );
+  const sets = ships(ctx, {
+    file,
+    retire: (root, form, items) =>
+      ctx
+        .rpc(workflow)
+        .retire({ sessionID: root, form, items })
+        .pipe(Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") })),
+    spend: (root, go, item, by) =>
+      ctx
+        .rpc(workflow)
+        .spend({ sessionID: root, go, item, by })
+        .pipe(
+          Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }),
+          Effect.map(({ refused }) => refused),
+          Effect.catchCause((cause) =>
+            Effect.logError("publish: could not spend a plan approval", { root, cause }).pipe(
+              Effect.as("The plan's approval could not be checked."),
+            ),
+          ),
+        ),
+    landing: ({ root, callID }, index, state) =>
+      records
+        .mark(root, callID, index, state === "landing" || state === "landed" ? { state } : interrupted(state))
+        .pipe(Effect.catchCause((cause) => Effect.logError("publish: landing not recorded", { root, cause }))),
+    changed: Effect.suspend(() => emit),
+  });
+  yield* sets.adopt().pipe(
+    Effect.andThen(records.load()),
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("publish: releases unavailable", cause),
+    ),
+  );
+  const rpc = yield* ctx.rpc
+    .register(api, {
+      list: records.list,
+      set: ({ sessionID }) =>
+        sets.read(sessionID).pipe(
+          Effect.orDie,
+          Effect.map((ship) => (ship ? { set: shown(ship) } : {})),
+        ),
+      taken: ({ sessionID, formID }) =>
+        Effect.gen(function* () {
+          const open = offers.get(sessionID)?.form?.id === formID;
+          const ship = yield* sets.read(sessionID);
+          return { state: ship?.form === formID ? "saved" : open ? "open" : "lost" } as const;
+        }).pipe(Effect.orDie),
+      live: () =>
+        sets.list().pipe(
+          Effect.orDie,
+          Effect.map((all) => ({
+            sets: all.filter(approved).map((ship) => ({ root: ship.root, at: ship.at, ...progress(ship) })),
+          })),
+        ),
+    })
+    .pipe(Effect.orDie);
+  emit = rpc.events.emit("changed", {}).pipe(Effect.ignoreCause);
+  const run: Run = {
+    ctx,
+    api: ctx.session.form,
+    file,
+    owned: new Set(),
+    scope: yield* Scope.Scope,
+    records,
+    saves: saves(ctx),
+    ships: sets,
+    typed: new Map(),
+    proofs: new Map(),
+    before,
+  };
+  return run;
+});
+
 export default Plugin.define({
   id: "publish",
   effect: (ctx) =>
     Effect.gen(function* () {
-      const file = located(ctx.app.channel);
-      const before = yield* snapshot(ctx);
-      let emit = Effect.void;
-      const records = ledger(
-        file,
-        ctx,
-        Effect.suspend(() => emit),
-      );
-      const sets = ships(ctx, {
-        retire: (root, form, items) =>
-          ctx
-            .rpc(workflow)
-            .retire({ sessionID: root, form, items })
-            .pipe(Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") })),
-        spend: (root, go, item, by) =>
-          ctx
-            .rpc(workflow)
-            .spend({ sessionID: root, go, item, by })
-            .pipe(
-              Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }),
-              Effect.map(({ refused }) => refused),
-              Effect.catchCause((cause) =>
-                Effect.logError("publish: could not spend a plan approval", { root, cause }).pipe(
-                  Effect.as("The plan's approval could not be checked."),
-                ),
-              ),
-            ),
-        landing: ({ root, callID }, index, state) =>
-          records
-            .mark(root, callID, index, state === "landing" || state === "landed" ? { state } : interrupted(state))
-            .pipe(Effect.catchCause((cause) => Effect.logError("publish: landing not recorded", { root, cause }))),
-        changed: Effect.suspend(() => emit),
-      });
-      yield* sets.adopt().pipe(
-        Effect.andThen(records.load()),
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("publish: releases unavailable", cause),
-        ),
-      );
-      const rpc = yield* ctx.rpc
-        .register(api, {
-          list: records.list,
-          set: ({ sessionID }) =>
-            sets.read(sessionID).pipe(
-              Effect.orDie,
-              Effect.map((ship) => (ship ? { set: shown(ship) } : {})),
-            ),
-          taken: ({ sessionID, formID }) =>
-            Effect.gen(function* () {
-              const open = offers.get(sessionID)?.form?.id === formID;
-              const ship = yield* sets.read(sessionID);
-              return { state: ship?.form === formID ? "saved" : open ? "open" : "lost" } as const;
-            }).pipe(Effect.orDie),
-          live: () =>
-            sets.list().pipe(
-              Effect.orDie,
-              Effect.map((all) => ({
-                sets: all.filter(approved).map((ship) => ({ root: ship.root, at: ship.at, ...progress(ship) })),
-              })),
-            ),
-        })
-        .pipe(Effect.orDie);
-      emit = rpc.events.emit("changed", {}).pipe(Effect.ignoreCause);
-      const run: Run = {
-        ctx,
-        api: ctx.session.form,
-        file,
-        owned: new Set(),
-        scope: yield* Scope.Scope,
-        records,
-        saves: saves(ctx),
-        ships: sets,
-        typed: new Map(),
-        proofs: new Map(),
-        before,
-      };
+      const run = yield* setup(ctx);
+      const { file } = run;
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
           run.closed = true;
@@ -372,6 +407,7 @@ export default Plugin.define({
         Effect.forkScoped,
       );
       yield* watch(run);
+      yield* run.ships.sweep.pipe(Effect.repeat(Schedule.spaced("60 seconds")), Effect.forkIn(run.scope));
       for (const entry of offers.values()) {
         if (
           !entry.detached ||

@@ -996,7 +996,7 @@ If the work is wrong or has changed, call `publish({ withdraw: true })` alone to
 This also works before the card opens and while he can still approve a closed card.
 Withdrawal sends no note, uses no Go and leaves nothing for "just send it" to approve.
 The session can offer a corrected set in the same turn.
-If Cullyn already answered, his answer stands and any approved set keeps running.
+If Cullyn already answered, his answer stands and approved work keeps running unless it [paused for a rebase](#paused-rebases).
 If he types "just send it" while the session takes the card back, the server tells him to check for a new card.
 
 When the server drops a card, one note names it, gives the reason and wakes the session.
@@ -1098,19 +1098,19 @@ Only then does the transaction move master.
 Each test gets 30 seconds, because a busy machine can push one past Bun's default of 5.
 If only the second test run passes, the note names the test that failed in the first.
 
-Any difference, conflict, failed typecheck or second failed test run ends the landing with nothing landed, and so does a rewritten master.
-Git refuses to overwrite local changes in `~/dotfiles`, including untracked and ignored files, so those end it too.
-The note gives the cause and the files, and the change needs a new offer.
+When master moves forward, a replay can [pause for a mechanical rebase](#paused-rebases).
+A rewritten master, a moved topic or a Git refusal to overwrite local changes, including untracked and ignored files, ends the landing instead.
+The note gives the cause, and the change needs a new offer.
 When it lands, the note names the approved commit and the one on master.
 A replayed commit has a new ID, so the topic branch's own tip isn't on master.
 
-A non-force push later in the same set follows the replay if it names the approved tip and goes to `master` on a remote of `~/dotfiles`.
+A non-force push later in the same set follows a clean replay if it names the approved tip and goes to `master` on a remote of `~/dotfiles`.
 It sends the commit that landed, even if master has moved again, and its note names both commits.
 Right before that push, the server reads the remote's master, which must already have the commit the replay sits on.
 That way the push adds only the replayed commits.
 Nothing is pushed if the remote lacks that commit, if the server can't tell, or if the remote's master moves during the push.
 When the server can tell which other commits the push would have sent, the note names up to five.
-No other push follows a dotfiles landing.
+After a [paused rebase](#paused-rebases), only a matching push to `origin master` can follow it.
 
 A plan's Go covers the same replay as a tap, even if master moved forward before the offer.
 
@@ -1130,6 +1130,54 @@ If the server can't read master, or the merge changed files without moving maste
 Leftover checkouts are removed the next time the plugin loads or a landing needs one.
 If `~/.cache/opencode-landing` is a link or belongs to someone else, nothing there is removed and no replay starts.
 No replay starts either if the server can't read its own start time, which marks a checkout as its own.
+
+### Paused rebases
+
+If master advances after approval, Publish can pause a local dotfiles landing or a [cogikyo push that follows master](#approved-pushes).
+It pauses only if a cherry-pick conflicts or becomes empty, the replay changes different lines, or the isolated build or tests fail.
+The item stays `started` and later items wait.
+Sensitive and force pushes, other deploys, buys, posts and guest-limited sessions never qualify.
+Any guest message in the session's history rules out reuse.
+
+1. Rebase the approved work onto the master commit in the note or a newer master.
+   Keep the same topic branch for a local landing.
+2. Resolve only mechanical conflicts, including generated files and hashes, and rerun the checks.
+   If behavior or risk changes, abandon the pause with `publish({ withdraw: true })` and offer the changed work for fresh approval.
+3. Call `publish({ rebase: { item, tip, summary } })` alone with the item ID, full lowercase commit ID and one line explaining the resolution.
+   Publish finds the base itself. Don't merge, push or report the result yourself.
+
+The first pause starts a **30-minute** window for **three submissions**, including rejected attempts.
+If master moves again, a new pause keeps the original approval, deadline and attempt count.
+Stop, a move, an archive, guest input or expiry ends a pause without waking the session.
+
+**Passing tests alone never prove equivalence.**
+Publish compares each submission with the original approved commits, including files touched and reverted along the way.
+
+- The commits must form a nonempty straight line, with at most one more commit than the original.
+- Markdown-only approvals cover only regular, non-executable Markdown files.
+- New paths are out of scope except for `config/opencode/bun.lock` or `cmds/go.sum`.
+  A lockfile change needs an approved manifest patch and a change on master to that manifest or lockfile.
+  It may combine entries but can't change unrelated versions, URLs or hashes.
+- For `AGENTS.md`, `package.json`, `go.mod` and `flake.nix`, Publish checks exact contents and file modes against Git's merge, including intermediate edits.
+  The same rule protects OpenCode's `opencode.json`, `plugins/commons/rules.json`, `rules.test.ts` beside it and the dotfiles pre-push hook.
+  If the merge conflicts, a protected file touched by both sides needs fresh approval.
+- Binary changes must match the approved patches commit by commit.
+- A local landing must pass the [privacy check](../../git/hooks/pre-push) over the rebased commits.
+
+Publish can skip model review only when the file set matches and the submitted tree equals Git's clean merge of the approved tip onto the new base.
+Each file must change in just one submitted commit, or every intermediate tree must also match in order.
+Otherwise `git range-diff` must fit in 400 lines and 24 KiB.
+Gemini Neon reviews the approved brief, intervening master history, range and net changes, and the agent's explanation as untrusted data.
+Only a clear mechanical verdict passes. A rejection, malformed answer, provider failure or 45-second timeout blocks the submission.
+
+Publish then runs the isolated checks even if master hasn't moved again or only docs changed.
+If they fail while master still matches the submitted base, the set ends.
+The result names both tips and summarizes the difference.
+A matching non-force push to `~/dotfiles origin master` in the same set sends the landed tip only if the remote already has its base.
+
+After a restart, an interrupted submission returns to the pause if Publish hadn't saved a tip for landing or pushing and an attempt remains.
+A restart during the third submission before that save ends the set.
+Once it has saved that tip, Publish checks the result without repeating the operation.
 
 ### Posts
 
@@ -1404,7 +1452,7 @@ It compares each message, author and diff as for a [local landing](#local-landin
 Unless only `docs/`, `skills/` or Markdown files changed on master, it runs `go build` and `go test` on all packages in `cmds/`.
 Each run gets two minutes with `GOPROXY=off` and the same resource limits as [shell commands](#shell-environment).
 If the tests fail, the server runs them once more and the note names the first failing test.
-A conflict, a different change, a failed build or a second test failure stops the push.
+A conflict, a different change, a failed build or a second test failure [pauses eligible pushes](#paused-rebases) and stops the others.
 
 It saves the new tip before pushing and checks that only the approved commits will go out.
 If master moves during the push, the server starts over at most three times.
@@ -1922,7 +1970,10 @@ Calls that pass both checks go through `ctx.permission.assert`, applying the lan
 
 Both native checks refuse `run_command` when guard recognizes a `git merge --ff-only` with a [Publish](#publish) marker.
 For unmarked merges, `--check` returns guard's merge targets to `agy/gate.ts` in the host process.
-The gate and OpenCode's `shell` check for the session's pending release revision, including refs that resolve to it in the merge directory.
+While the session has a pending landing, the gate and OpenCode's `shell` block manual fast-forwards, cherry-picks and direct updates of `master` or `HEAD` in the main dotfiles checkout.
+Linked worktrees can cherry-pick, but can't update the shared `master` ref or use `update-ref --stdin`.
+For merges in other checkouts, the gate checks for the approved revision, including refs that resolve to it.
+When the shell target is unclear, they also check the topic and revisions not yet on dotfiles master.
 The gate refuses a match before asking for shell permission.
 Publish runs the merge for an approved local landing, so no Collab runs it.
 
@@ -3973,9 +4024,9 @@ Those agents can't open new cards while the session is stopped.
 The session's own question cards stay open.
 An open Publish card stays open unless the turn that offered it was interrupted.
 After Stop, chat cannot approve that offer.
-It leaves one line for the agent, which reaches the transcript with Cullyn's next message.
+The stop leaves one line for the agent, which reaches the transcript with Cullyn's next message.
 
-An approved [set](#running-a-set) that is running finishes the item it's on, and the rest is not reached, even if Cullyn frees the session first.
+An approved [set](#running-a-set) finishes the item it's running or abandons a [paused rebase](#paused-rebases), and the rest is not reached, even if Cullyn frees the session first.
 A set he approves after the stop runs.
 
 `metadata.workflowStop` on the root keeps the whole tree quiet, across restarts too.

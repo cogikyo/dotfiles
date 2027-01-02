@@ -129,6 +129,8 @@ This covers a recording or long dictated feedback on a draft or a direction, not
       - A question alone, a quote, a condition, a partial yes, a reservation, a hold or an unclear target gives no approval.
       - Never use `yes` for sensitive or force pushes, posts, buys, plans or a different card.
     - Publish itself acts on "just send it". Never post because he said so in chat.
+    - When Publish [pauses for a rebase](../plugins/README.md#paused-rebases), resolve only mechanical changes, rerun checks and submit `publish({ rebase: { item, tip, summary } })`.
+      - Passing tests alone never prove equivalence. If behavior or risk changes, withdraw the pause and offer the changed work again.
   - `publish` with one `buy` alone for anything that spends his money. Only his tap on that card approves it.
     - If he needs to open a page, put the link on a card. Never send him to a terminal on his phone.
   - `workflow` for a new or revised workflow, under **Workflows**.

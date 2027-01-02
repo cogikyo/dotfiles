@@ -27,8 +27,22 @@ export const clean = {
 };
 
 type Repo = { readonly dir: string; readonly store?: string };
-export type Attempt = { readonly tip: string; readonly remark?: string };
+export type Attempt = { readonly tip: string; readonly onto: string; readonly remark?: string };
 export type Failure = ExecFileException & { readonly stdout?: string | Buffer; readonly stderr?: string | Buffer };
+export class CheckFailure extends Error {}
+export class RebaseNeeded extends Error {
+  constructor(
+    readonly onto: string,
+    detail: string,
+  ) {
+    super(detail);
+  }
+}
+
+export const recover = <A>(error: unknown, failed: (why: string) => A) =>
+  error instanceof RebaseNeeded
+    ? { state: "rebase" as const, onto: error.onto, detail: error.message }
+    : failed(error instanceof Error ? reason(error) : String(error));
 
 export const short = (commit: string) => commit.slice(0, 12);
 export const names = (files: readonly string[]) =>
@@ -42,7 +56,7 @@ export async function retryTests(test: () => Promise<string | undefined>) {
   const second = await test();
   if (!second) return `The first test run ${first}; the second passed.`;
   const both = first === second ? `both test runs ${second}` : `the first test run ${first}; the second ${second}`;
-  throw new Error(`On today's master, ${both}`);
+  throw new CheckFailure(`On today's master, ${both}`);
 }
 
 export async function git(signal: AbortSignal, { dir, store }: Repo, args: readonly string[]) {
@@ -59,6 +73,23 @@ export async function git(signal: AbortSignal, { dir, store }: Repo, args: reado
 
 export const files = async (signal: AbortSignal, repo: Repo, ...args: string[]) =>
   (await git(signal, repo, [...args, "--name-only", "-z"])).toString().split("\0").filter(Boolean);
+
+export async function touched(signal: AbortSignal, repo: Repo, { base, tip }: Range) {
+  const flags = ["--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none"];
+  const net = await files(signal, repo, "diff", ...flags, base, tip);
+  const changes = await files(
+    signal,
+    repo,
+    "log",
+    "--format=",
+    "--no-notes",
+    "--no-show-signature",
+    "--diff-merges=first-parent",
+    ...flags,
+    `${base}..${tip}`,
+  );
+  return new Set([...net, ...changes]);
+}
 
 async function diff(signal: AbortSignal, repo: Repo, id: string, context: 0 | 3) {
   const flags = ["-p", `-U${context}`, "--full-index", "--no-prefix", "--no-ext-diff", "--no-textconv", "--no-renames"];
@@ -88,8 +119,11 @@ async function commits(signal: AbortSignal, repo: Repo, range: string) {
   });
 }
 
-async function compare(signal: AbortSignal, repo: Repo, approved: string, replayed: string) {
-  const [before, after] = await Promise.all([commits(signal, repo, approved), commits(signal, repo, replayed)]);
+async function compare(signal: AbortSignal, repo: Repo, approved: string, { base, tip }: Range) {
+  const [before, after] = await Promise.all([
+    commits(signal, repo, approved),
+    commits(signal, repo, `${base}..${tip}`),
+  ]);
   if (before.length !== after.length)
     throw new Error(`${before.length} commits were approved, but ${after.length} would land.`);
   const nearby = new Set<string>();
@@ -104,23 +138,29 @@ async function compare(signal: AbortSignal, repo: Repo, approved: string, replay
     if (!around.length) continue;
     const lines = new Set(await differ(0));
     const changed = around.filter((file) => lines.has(file));
-    if (changed.length) throw new Error(`${short(id)} would land differently on today's master, in ${names(changed)}.`);
+    if (changed.length)
+      throw new RebaseNeeded(base, `${short(id)} would land differently on today's master, in ${names(changed)}.`);
     for (const file of around) nearby.add(file);
   }
   if (nearby.size) return `The lines are the same, but the text around them changed in ${[...nearby].join(", ")}.`;
 }
 
-async function stuck(signal: AbortSignal, repo: Repo, error: Failure) {
+async function stuck(signal: AbortSignal, repo: Repo, onto: string, error: Failure) {
+  if (signal.aborted || error.code !== 1) return error;
   const at = await git(signal, repo, ["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"]).then(
     (id) => id.toString().trim(),
     () => undefined,
   );
-  if (!at) return reason(error);
+  if (!at) return error;
   const unmerged = await files(signal, repo, "diff", "--diff-filter=U");
-  if (unmerged.length) return `${short(at)} conflicts with today's master in ${names(unmerged)}.`;
-  if ((await files(signal, repo, "diff", "--cached")).length) return reason(error);
-  const touched = await files(signal, repo, "diff-tree", "-r", "--no-commit-id", at);
-  return `${short(at)} changes nothing on today's master${touched.length ? `, in ${names(touched)}` : ""}.`;
+  if (unmerged.length)
+    return new RebaseNeeded(onto, `${short(at)} conflicts with today's master in ${names(unmerged)}.`);
+  if ((await files(signal, repo, "diff", "--cached")).length) return error;
+  const paths = await files(signal, repo, "diff-tree", "-r", "--no-commit-id", at);
+  return new RebaseNeeded(
+    onto,
+    `${short(at)} changes nothing on today's master${paths.length ? `, in ${names(paths)}` : ""}.`,
+  );
 }
 
 async function sweep() {
@@ -159,13 +199,20 @@ export const replay = (
       attempt(async (signal) => {
         const repo = { dir, store };
         await git(signal, repo, ["init", "--quiet", "--template="]);
-        await git(signal, repo, ["checkout", "--quiet", "--detach", onto]);
-        await git(signal, repo, ["cherry-pick", `${base}..${tip}`]).catch(async (error: Failure) => {
-          throw new Error(await stuck(signal, repo, error), { cause: error });
+        await git(signal, repo, ["checkout", "--quiet", "--detach", onto === base ? tip : onto]);
+        let next = tip;
+        let nearby;
+        if (onto !== base) {
+          await git(signal, repo, ["cherry-pick", `${base}..${tip}`]).catch(async (error: Failure) => {
+            throw await stuck(signal, repo, onto, error);
+          });
+          next = (await git(signal, repo, ["rev-parse", "HEAD"])).toString().trim();
+          nearby = await compare(signal, repo, `${base}..${tip}`, { base: onto, tip: next });
+        }
+        const retried = await check?.(signal, dir).catch((error) => {
+          if (onto !== base && error instanceof CheckFailure) throw new RebaseNeeded(onto, error.message);
+          throw error;
         });
-        const next = (await git(signal, repo, ["rev-parse", "HEAD"])).toString().trim();
-        const nearby = await compare(signal, repo, `${base}..${tip}`, `${onto}..${next}`);
-        const retried = await check?.(signal, dir);
         return { next, remark: [retried, nearby].filter(Boolean).join(" ") };
       }),
     (dir) =>

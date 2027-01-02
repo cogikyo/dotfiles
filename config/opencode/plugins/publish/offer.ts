@@ -293,6 +293,16 @@ export const Report = Schema.Struct({
 }).annotate({ description: "Result of the approved deploy or buy. Pass it alone, without effects." });
 export type Report = typeof Report.Type;
 
+export const Rebase = Schema.Struct({
+  item: Schema.String.check(Schema.isPattern(/^i[1-8]$/u)),
+  tip: Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/u)),
+  summary: Schema.String.check(
+    Schema.isMaxLength(300),
+    Schema.makeFilter((text) => (filled(text) && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(text)) || "Give one nonblank line."),
+  ),
+}).annotate({ description: "For a paused replay only. Give the rebased commit and explain the mechanical changes." });
+export type Rebase = typeof Rebase.Type;
+
 const problems = (effects: readonly Effect[]) =>
   effects.flatMap((effect, index) => {
     if (effect.type === "post") {
@@ -318,14 +328,15 @@ export const Call = Schema.Struct({
       "Only for a clear, unconditional yes to every ordinary push and deploy on the open card. Pass the whole newest user message verbatim, alone, in that turn. Never use a substring.",
   }),
   report: Schema.optionalKey(Report),
+  rebase: Schema.optionalKey(Rebase),
   withdraw: Schema.optionalKey(Schema.Literal(true)).annotate({
     description:
-      "Take back this session's unanswered Publish card if the work is wrong or has changed. Pass alone. An approved set keeps running.",
+      "Take back an unanswered card or abandon a paused rebase. Pass alone. Other approved work keeps running.",
   }),
 }).check(
-  Schema.makeFilter(({ effects, report, withdraw, yes: words }) => {
-    if ([effects, report, withdraw, words].filter(Boolean).length !== 1)
-      return "Pass exactly one of effects, yes, report or withdraw.";
+  Schema.makeFilter(({ effects, report, rebase, withdraw, yes: words }) => {
+    if ([effects, report, rebase, withdraw, words].filter(Boolean).length !== 1)
+      return "Pass exactly one of effects, yes, report, rebase or withdraw.";
     return effects ? problems(effects) : true;
   }),
 );

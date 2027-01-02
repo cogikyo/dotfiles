@@ -99,18 +99,63 @@ export function preflight(local: Candidate) {
   }).pipe(Effect.orElseSucceed(() => "Cannot verify this local dotfiles fast-forward."));
 }
 
+async function resolve(signal: AbortSignal, ref: string, dir = root) {
+  try {
+    return (
+      await git(signal, "-C", dir, "rev-parse", "--quiet", "--verify", "--end-of-options", `${ref}^{commit}`)
+    ).trim();
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === 1) return;
+    throw error;
+  }
+}
+
+async function commonDir(signal: AbortSignal, dir: string) {
+  const common = await git(signal, "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir");
+  return path.resolve(dir, common.trimEnd());
+}
+
+async function toplevel(signal: AbortSignal, dir: string) {
+  return (await git(signal, "-C", dir, "rev-parse", "--show-toplevel")).trimEnd();
+}
+
+async function unknownTarget(signal: AbortSignal, known: Candidate, tip: string) {
+  const branch = `refs/heads/${known.branch}`;
+  if (tip.toLowerCase() === known.tip || tip === known.branch || tip === branch) return true;
+  const revision = await resolve(signal, tip);
+  if (!revision) return false;
+  return (
+    revision === known.tip ||
+    revision === (await resolve(signal, branch)) ||
+    !(await contains(signal, "refs/heads/master", revision))
+  );
+}
+
+async function pickedRange(signal: AbortSignal, known: Candidate, range: string) {
+  const [, right] = range.split(/\.{2,3}/u);
+  if (await unknownTarget(signal, known, right || "HEAD")) return true;
+  const first = (await git(signal, "rev-list", "-n", "1", "--end-of-options", range, "--")).trim();
+  return !!first && unknownTarget(signal, known, first);
+}
+
+async function matches(signal: AbortSignal, known: Candidate, { dir, tip, kind, shared, stdin }: Landing) {
+  if (dir !== undefined) {
+    if (kind === "update-ref" && shared) return (await commonDir(signal, dir)) === path.join(root, ".git");
+    const main = (await toplevel(signal, dir)) === root;
+    if (kind === "cherry-pick" || kind === "update-ref") return main;
+    return main || tip.toLowerCase() === known.tip || (await resolve(signal, tip, dir)) === known.tip;
+  }
+  if (kind === "update-ref" && (stdin || !tip)) return true;
+  if (kind === "cherry-pick" && tip.includes("..")) return pickedRange(signal, known, tip);
+  return unknownTarget(signal, known, tip);
+}
+
 export const tracked = Effect.fn("guard.tracked")(function* (sessionID: string, merges: Landing[]) {
   const known = candidates.get(sessionID);
   if (!known) return false;
-  if (merges.some(({ tip }) => tip.toLowerCase() === known.tip)) return true;
-  for (const { dir, tip } of merges) {
-    const revision =
-      dir &&
-      (yield* Effect.tryPromise((signal) =>
-        git(signal, "-C", dir, "rev-parse", "--verify", "--end-of-options", `${tip}^{commit}`),
-      ).pipe(Effect.orElseSucceed(() => undefined)));
-    if (revision?.trim() === known.tip) return true;
-    if (!revision && (tip === known.branch || tip === `refs/heads/${known.branch}`)) return true;
+  for (const merge of merges) {
+    if (yield* Effect.tryPromise((signal) => matches(signal, known, merge)).pipe(Effect.orElseSucceed(() => true)))
+      return true;
   }
   return false;
 });

@@ -1,31 +1,25 @@
 import type { Plugin } from "@opencode/plugin/effect";
 import { Session } from "@opencode/schema/session";
 import { SessionMessage } from "@opencode/schema/session-message";
-import { Cause, Effect, Exit, Option, Schedule, Schema, Semaphore } from "effect";
+import { Tool } from "@opencode/schema/tool";
+import { Cause, DateTime, Effect, Exit, Option, Schedule, Schema, Semaphore, type Scope } from "effect";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
 import { aim, type Due, landed as pushed, send as push } from "../guard/push.ts";
 import { candidates, root as dotfiles } from "../guard/release.ts";
-import { located, opened } from "../mail/store.ts";
+import { opened } from "../mail/store.ts";
 import { workWait } from "../mail/verdicts.ts";
 import { alert, arrived } from "../question/arrived.ts";
 import { halts, stopped } from "../sessions/hold.ts";
 import { due as followed, follow, noted } from "./follow.ts";
 import { Item } from "./item.ts";
 import { afterLanding, land, settled as landed } from "./landing.ts";
-import {
-  candidate,
-  Effect as Action,
-  headers,
-  name,
-  pushBrief,
-  replayStep,
-  type Decision,
-  type Report,
-} from "./offer.ts";
+import { Effect as Action, headers, name, type Decision, type Rebase as Submission, type Report } from "./offer.ts";
 import { confirm, fresh, send as post } from "./post.ts";
-import { type Attempt, turn } from "./replay.ts";
+import { here } from "./pending.ts";
+import { barred, evaluate, local, pause, Rebase, replayBase } from "./rebase.ts";
+import { type Attempt, reason as detailOf, short, turn } from "./replay.ts";
 import { type Progress, Stage } from "./rpc.ts";
 import { foreign, Owner, self } from "./owner.ts";
 import { scan } from "./scan.ts";
@@ -49,6 +43,8 @@ export const Row = Schema.Struct({
   revision: Schema.optionalKey(Schema.String),
   go: Schema.optionalKey(Schema.String),
   tip: Schema.optionalKey(Schema.String),
+  onto: Schema.optionalKey(Rebase.fields.onto),
+  rebase: Schema.optionalKey(Rebase),
   remark: Schema.optionalKey(Schema.String),
   state: Stage,
   reported: Schema.optionalKey(Schema.Boolean),
@@ -60,6 +56,7 @@ const Notice = Schema.Struct({
   id: SessionMessage.ID,
   item: Schema.optionalKey(Schema.String),
   restart: Schema.optionalKey(Schema.Literal(true)),
+  quiet: Schema.optionalKey(Schema.Literal(true)),
   delivered: Schema.Boolean,
 });
 type Notice = typeof Notice.Type;
@@ -80,8 +77,9 @@ export const Ship = Schema.Struct({
 });
 export type Ship = typeof Ship.Type;
 
-type Result = Pick<Row, "state" | "tip" | "remark" | "note" | "reported">;
+type Result = Pick<Row, "state" | "tip" | "onto" | "rebase" | "remark" | "note" | "reported">;
 type Hooks = {
+  readonly file: string;
   readonly spend: (root: string, go: string, item: Item, by: string) => Effect.Effect<string | undefined>;
   readonly retire: (root: string, form: string, items: readonly Item[]) => Effect.Effect<void, unknown>;
   readonly landing: (
@@ -121,23 +119,29 @@ export const shipping = (root: string, callID?: string) =>
   callID === undefined ? running.has(root) : running.get(root) === callID;
 
 const decode = Schema.decodeUnknownOption(Ship, { onExcessProperty: "error" });
-const local = ({ effect }: Row) => candidate({ effects: [effect] });
-const replayBase = ({ item, push: prepared }: Row) =>
-  prepared?.base && pushBrief(item.target, item.body)?.steps.includes(replayStep) ? prepared.base : undefined;
 const handed = (row: Row) => row.item.kind === "buy" || (row.item.kind === "deploy" && !local(row));
 export const settled = ({ ended, notices }: Ship) => !!ended && notices.every(({ delivered }) => delivered);
 export const approved = ({ rows }: Ship) => rows.some(({ state }) => state !== "held");
 export const kinds = ({ rows, request }: Ship): Decision["kind"][] =>
   rows.map(({ state }) => (state !== "held" ? "approved" : request ? "changes" : "hold"));
 
-function due({ rows }: Ship, prepared: typeof Pushed.Type, tip?: string): Due {
-  if (prepared.base && tip) return followed(prepared, tip);
+function due({ rows }: Ship, row: Row): Due | { state: "failed"; note: string } {
+  const prepared = row.push!;
+  if (prepared.base && row.tip) return followed(prepared, row.tip, row.onto);
   const landing = rows.find(local);
-  const replays = landing && local(landing);
-  if (landing?.state !== "done" || !landing.tip || landing.tip === replays?.tip) return prepared;
-  const master = aim(path.join(dotfiles, ".git"), prepared.remote, "master");
-  if (prepared.old || prepared.commit !== replays?.tip || prepared.target !== master) return prepared;
-  return { ...prepared, commit: landing.tip, replays };
+  if (landing?.state !== "done" || !landing.tip) return prepared;
+  const replays = local(landing)!;
+  const common = path.join(dotfiles, ".git");
+  if (landing.tip === replays.tip || !prepared.target.startsWith(`${common} `)) return prepared;
+  const follows =
+    !prepared.old && prepared.commit === replays.tip && prepared.target === aim(common, prepared.remote, "master");
+  if (landing.rebase && (!follows || row.item.ask || prepared.remote !== "origin"))
+    return {
+      state: "failed",
+      note: "Not pushed. Only an ordinary push of the approved tip to dotfiles origin master can follow a rebase.",
+    };
+  if (!follows) return prepared;
+  return { ...prepared, commit: landing.tip, onto: landing.onto, replays: { base: replays.base, tip: replays.tip } };
 }
 
 function shut(session: Session.Info) {
@@ -199,9 +203,21 @@ function body(ship: Ship, next?: Row) {
       ? `The user answered Publish form ${form}.`
       : "The running plan pre-approved this set.";
   const lines = rows.flatMap((row) => [
-    `${row.item.id}. ${label(row)}: ${said(row)}${row.note ? `. ${row.note}` : ""}`,
+    `${row.item.id}. ${label(row)}: ${said(row)}${row.note && row !== next ? `. ${row.note}` : ""}`,
     `   Target: ${JSON.stringify(row.item.target)}`,
+    ...(next && row.state === "done" && row.rebase && row.tip ? [`   Landed commit: ${row.tip}`] : []),
   ]);
+  if (next?.rebase?.phase === "paused") {
+    const { original, onto, reason: why, attempts, maxAttempts, expiresAt } = next.rebase;
+    return [
+      by,
+      ...lines,
+      `Paused ${next.item.id}: ${why} Rebase ${original.branch ?? original.tip} onto master ${onto} or a newer master.`,
+      `Only mechanical fixes qualify. Passing tests alone never prove equivalence. ${maxAttempts - attempts} attempts left until ${new Date(expiresAt).toISOString()}.`,
+      `Rerun checks, then call publish({ rebase: { item: "${next.item.id}", tip, summary } }) with the full commit ID and a one-line explanation.`,
+      "If behavior or risk changes, call publish({ withdraw: true }) to abandon the pause and offer the changed work for fresh approval.",
+    ].join("\n");
+  }
   if (next?.item.kind === "buy")
     return [
       by,
@@ -256,8 +272,8 @@ function declined({ form, rows, request }: Ship) {
   return { description: "Publish: changes requested", text };
 }
 
-export function ships(ctx: Plugin.Context, hooks: Hooks) {
-  const { storage, session } = ctx;
+function store(ctx: Plugin.Context, hooks: Hooks) {
+  const { storage } = ctx;
   const read = (root: string) =>
     storage.get(prefix + root).pipe(Effect.map((value) => Option.getOrUndefined(decode(value))));
   const save = (ship: Ship) =>
@@ -270,54 +286,60 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       ),
       Effect.tap(() => hooks.changed),
     );
-  const put = (ship: Ship, at: number, result: Result): Ship => ({
-    ...ship,
-    rows: ship.rows.map((row, index) => (index === at ? { ...row, ...result } : row)),
-  });
+  return { ctx, hooks, read, save };
+}
+type Store = ReturnType<typeof store>;
 
-  const owe = (ship: Ship, fields: Pick<Notice, "item" | "restart"> = {}): Ship => ({
-    ...ship,
-    notices: [...ship.notices, { id: SessionMessage.ID.create(), ...fields, delivered: false }],
-  });
+const put = (ship: Ship, at: number, result: Result): Ship => ({
+  ...ship,
+  ...(result.rebase && { since: ship.since ?? ship.at }),
+  rows: ship.rows.with(at, { ...ship.rows[at], ...result }),
+});
 
-  const note = (ship: Ship, { id, item, restart }: Notice) => {
-    const { root, form, said: message, since = 0, rows, notices } = ship;
-    const { items, ...call } = progress(ship);
-    const answered = (form ?? message) && notices[0].id === id;
-    const next = rows.find((row) => row.item.id === item);
-    return {
-      id,
-      sessionID: root,
-      ...(restart
-        ? restarted(rows[0])
-        : approved(ship)
-          ? { description: summary(ship), text: body(ship, next) }
-          : declined(ship)),
-      metadata: {
-        source: "publish",
-        state: answered ? "answered" : "result",
-        ...(answered && { at: since }),
-        ...call,
-        ...(approved(ship) && { items }),
-        ...(message && { said: message }),
-        decisions: kinds(ship),
-      },
-    };
+const owe = (ship: Ship, fields: Pick<Notice, "item" | "restart" | "quiet"> = {}): Ship => ({
+  ...ship,
+  notices: [...ship.notices, { id: SessionMessage.ID.create(), ...fields, delivered: false }],
+});
+
+const messageFor = (ship: Ship, { id, item, restart }: Notice) => {
+  const { root, form, said: message, since = 0, rows, notices } = ship;
+  const { items, ...call } = progress(ship);
+  const answered = (form ?? message) && notices[0].id === id;
+  const next = rows.find((row) => row.item.id === item && row.state === "started");
+  return {
+    id,
+    sessionID: root,
+    ...(restart
+      ? restarted(rows[0])
+      : approved(ship)
+        ? { description: summary(ship), text: body(ship, next) }
+        : declined(ship)),
+    metadata: {
+      source: "publish",
+      state: answered ? "answered" : "result",
+      ...(answered && { at: since }),
+      ...call,
+      ...(approved(ship) && { items }),
+      ...(message && { said: message }),
+      decisions: kinds(ship),
+    },
   };
+};
 
+function delivery({ ctx: { session }, hooks, save }: Store) {
   const deliver = Effect.fn("publish.deliver")(function* (ship: Ship) {
     let told = ship;
     for (const notice of ship.notices.filter(({ delivered }) => !delivered)) {
-      const message = note(told, notice);
-      let quiet = false;
+      const message = messageFor(told, notice);
+      let quiet = !!notice.quiet;
       if (notice.restart) {
         const open = yield* Effect.exit(session.get({ sessionID: ship.root }));
         quiet = Exit.isSuccess(open) && !!shut(open.value);
       }
-      const here = yield* arrived(session.synthetic(quiet ? { ...message, resume: false } : message)).pipe(
+      const sent = yield* arrived(session.synthetic(quiet ? { ...message, resume: false } : message)).pipe(
         Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }),
       );
-      if (!here && (approved(told) || told.request))
+      if (!sent && (approved(told) || told.request))
         yield* Effect.tryPromise(() =>
           alert(
             "Publish result not delivered",
@@ -341,7 +363,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     return state === "failed" || state === "unknown" ? hooks.landing(ship, at, state) : Effect.void;
   };
 
-  const end = Effect.fn("publish.end")(function* (ship: Ship) {
+  const end = Effect.fn("publish.end")(function* (ship: Ship, quiet = false) {
     const rows = ship.rows.map((row) => (row.state === "waiting" ? { ...row, state: "unreached" as const } : row));
     const at = rows.findIndex((row) => row.state === "done" && local(row));
     if (at >= 0) {
@@ -349,80 +371,151 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       const { branch, tip } = local(row)!;
       const result = yield* Effect.promise((signal) =>
         afterLanding(
-          { file: located(ctx.app.channel), repo: dotfiles, branch, tip, root: ship.root, message: ship.callID },
+          {
+            file: hooks.file,
+            repo: dotfiles,
+            branch,
+            tip: row.rebase?.submitted?.tip ?? tip,
+            root: ship.root,
+            message: ship.callID,
+          },
           signal,
         ),
       );
-      rows[at] = { ...row, note: [row.note, result].filter(Boolean).join(" ") };
+      const note = [row.note, result].filter(Boolean).join(" ");
+      rows[at] = { ...row, note };
     }
-    const ended = owe({ ...ship, rows, ended: Date.now() });
+    const notices = ship.notices.filter((notice) => notice.delivered || !notice.item);
+    const ended = owe({ ...ship, notices, rows, ended: Date.now() }, quiet ? { quiet: true } : {});
     if (ended.rows.some(local)) candidates.delete(ship.root);
     yield* save(ended);
     yield* record(ended);
     yield* deliver(ended);
   });
+  return { deliver, record, end };
+}
+type Services = Store & ReturnType<typeof delivery>;
 
-  const perform = (ship: Ship, at: number): Effect.Effect<Result, unknown> => {
-    const { effect, item, push: prepared, account } = ship.rows[at];
-    if (effect.type === "post")
-      return Effect.promise(async () => {
-        const checked = await fresh(effect, item);
-        if (!checked.now) return { state: "failed", note: `Not sent. ${checked.problem}` };
-        if (checked.now.account !== account)
-          return { state: "failed", note: "Not sent. The signed-in account changed." };
-        return post(effect, checked.now);
-      });
-    let kept: Attempt | undefined;
-    const keep = (attempt?: Attempt) => {
-      kept = attempt;
-      return save(put(ship, at, { state: "started", ...attempt }));
-    };
-    const saved = (outcome: Result) => ({ ...outcome, ...kept });
-    const again = Effect.onInterrupt(() =>
-      save(put(ship, at, { state: "waiting" })).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logError("publish: stopped change not put back", { root: ship.root, cause }),
-        ),
-      ),
-    );
-    if (prepared) {
-      const base = replayBase(ship.rows[at]);
-      if (!base) return Effect.promise(() => push(due(ship, prepared)));
-      return follow({ ...prepared, base }, keep).pipe(Effect.map(saved), again);
-    }
-    return land(local(ship.rows[at])!, keep).pipe(Effect.map(saved), again);
-  };
+const expired = (paused: Rebase) => Date.now() >= paused.expiresAt;
+const limit = (paused: Rebase) =>
+  expired(paused)
+    ? "The rebase approval expired."
+    : paused.attempts >= paused.maxAttempts
+      ? "The rebase attempt limit was reached."
+      : undefined;
 
-  const step = Effect.fn("publish.step")(function* (ship: Ship, at: number) {
-    const row = ship.rows[at];
-    const open = yield* session.get({ sessionID: ship.root }).pipe(Effect.option);
-    if (Option.isNone(open) || shut(open.value)) {
-      yield* end(ship);
-      return;
-    }
-    const root = open.value;
-    const stop = stopped(root);
-    const still = () => opened(located(ctx.app.channel), (db) => halts(db, root));
-    if (stop && (stop.at > (ship.since ?? ship.at) || (ship.since === undefined && still()))) {
-      yield* end(put(ship, at, { state: "unreached", note: "Cullyn hit Stop before it started." }));
-      return;
-    }
-    const refused = row.go && (yield* hooks.spend(ship.root, row.go, row.item, `${ship.callID}:${row.item.id}`));
-    if (refused) {
-      yield* end(put(ship, at, { state: "unreached", note: refused }));
-      return;
-    }
-    const under = put(ship, at, { state: "started" });
-    const started = handed(row) ? owe(under, { item: row.item.id }) : under;
-    yield* save(started);
-    if (handed(row)) return void (yield* deliver(started));
-    if (local(row)) yield* hooks.landing(ship, at, "landing");
-    const next = put(started, at, yield* perform(started, at));
-    yield* save(next);
-    yield* record(next);
-    return next;
-  }, Effect.uninterruptible);
+const blocked = Effect.fn("publish.blocked")(function* ({ ctx, hooks }: Store, ship: Ship, paused: Rebase) {
+  const open = yield* ctx.session.get({ sessionID: ship.root }).pipe(Effect.option);
+  if (Option.isNone(open) || ineligible(open.value) || !here({ ctx }, open.value.location))
+    return "The session is no longer eligible.";
+  return yield* Effect.try(() => barred(hooks.file, open.value, ship, paused)).pipe(
+    Effect.orElseSucceed(() => "Could not verify Stop or guest access."),
+  );
+});
 
+function outcomeNote(row: Row, outcome: Result): Result {
+  const { rebase } = row;
+  const tip = outcome.tip ?? row.tip;
+  if (!rebase?.submitted || !tip || outcome.state !== "done") return outcome;
+  const action = row.push ? "Pushed" : "Landed";
+  const note = `${action} ${short(tip)} from approved ${short(rebase.original.tip)}: ${rebase.submitted.summary}.`;
+  return { ...outcome, note: [note, outcome.remark ?? row.remark].filter(Boolean).join(" ") };
+}
+
+const perform = Effect.fn("publish.perform")(function* (services: Services, ship: Ship, at: number) {
+  const { save } = services;
+  const row = ship.rows[at];
+  const { effect, item, push: prepared, account, rebase } = row;
+  if (effect.type === "post")
+    return yield* Effect.promise(async (): Promise<Result> => {
+      const checked = await fresh(effect, item);
+      if (!checked.now) return { state: "failed", note: `Not sent. ${checked.problem}` };
+      if (checked.now.account !== account) return { state: "failed", note: "Not sent. The signed-in account changed." };
+      return post(effect, checked.now);
+    });
+  const base = replayBase(row);
+  if (prepared && !base) {
+    const target = due(ship, row);
+    if ("state" in target) return target;
+    const approval = ship.rows.find(local)?.rebase;
+    if (approval && target.commit !== prepared.commit) {
+      const why = yield* blocked(services, ship, approval);
+      if (why) return { state: "failed" as const, note: `Not pushed. ${why}` };
+    }
+    return yield* Effect.promise(() => push(target));
+  }
+  let kept: Attempt | undefined;
+  const keep = Effect.fn("publish.keep")(function* (attempt?: Attempt) {
+    if (rebase && attempt) {
+      const why = yield* blocked(services, ship, rebase);
+      if (why) return yield* Effect.fail(new Error(why));
+    }
+    kept = attempt;
+    yield* save(put(ship, at, { state: "started", ...attempt }));
+  });
+  const again = Effect.onInterrupt(() =>
+    save(rebase ? ship : put(ship, at, { state: "waiting" })).pipe(
+      Effect.catchCause((cause) => Effect.logError("publish: stopped change not put back", { root: ship.root, cause })),
+    ),
+  );
+  const work = prepared
+    ? follow({ ...prepared, base: base! }, keep, rebase?.submitted)
+    : land(local(row)!, keep, rebase?.submitted);
+  const outcome = yield* work.pipe(again);
+  if (outcome.state !== "rebase") return outcomeNote(row, { ...outcome, ...kept });
+  const detail = line(outcome.detail);
+  const paused = yield* Effect.tryPromise((signal) => pause(signal, row, outcome.onto, detail)).pipe(Effect.option);
+  if (Option.isNone(paused)) return { state: "failed" as const, note: detail };
+  const why = limit(paused.value) ?? (yield* blocked(services, ship, paused.value));
+  if (why) return { state: "failed" as const, note: `${detail} ${why}` };
+  return { state: "started" as const, rebase: paused.value, note: `Paused for rebase: ${detail}` };
+});
+
+const runItem = Effect.fn("publish.runItem")(function* (services: Services, ship: Ship, at: number) {
+  const outcome = yield* perform(services, ship, at);
+  const updated = put(ship, at, outcome);
+  const next = outcome.state === "started" ? owe(updated, { item: ship.rows[at].item.id }) : updated;
+  yield* services.save(next);
+  yield* services.record(next);
+  return next;
+}, Effect.uninterruptible);
+
+const step = Effect.fn("publish.step")(function* (services: Services, ship: Ship, at: number) {
+  const {
+    ctx: { session },
+    end,
+    hooks,
+    save,
+    deliver,
+  } = services;
+  const row = ship.rows[at];
+  const open = yield* session.get({ sessionID: ship.root }).pipe(Effect.option);
+  if (Option.isNone(open) || shut(open.value)) {
+    yield* end(ship);
+    return;
+  }
+  const root = open.value;
+  const stop = stopped(root);
+  const still = () => opened(hooks.file, (db) => halts(db, root));
+  if (stop && (stop.at > (ship.since ?? ship.at) || (ship.since === undefined && still()))) {
+    yield* end(put(ship, at, { state: "unreached", note: "Cullyn hit Stop before it started." }));
+    return;
+  }
+  const refused = row.go && (yield* hooks.spend(ship.root, row.go, row.item, `${ship.callID}:${row.item.id}`));
+  if (refused) {
+    yield* end(put(ship, at, { state: "unreached", note: refused }));
+    return;
+  }
+  const under = put(ship, at, { state: "started" });
+  const started = handed(row) ? owe(under, { item: row.item.id }) : under;
+  yield* save(started);
+  if (handed(row)) return void (yield* deliver(started));
+  if (local(row)) yield* hooks.landing(ship, at, "landing");
+  return yield* runItem(services, started, at);
+}, Effect.uninterruptible);
+
+function execution(services: Services) {
+  const { hooks, save, deliver, end, read } = services;
   const retired = Effect.fn("publish.retired")(function* (ship: Ship) {
     const { retire, ...rest } = ship;
     if (!retire) return ship;
@@ -441,21 +534,10 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       if (told.ended || told.rows.some(({ state }) => state === "started")) return;
       const at = told.rows.findIndex(({ state }) => state === "waiting");
       if (at < 0 || told.rows.some(stops)) return yield* end(told);
-      const next = yield* local(told.rows[at]) ? turn(step(told, at)) : step(told, at);
+      const work = step(services, told, at);
+      const next = yield* local(told.rows[at]) ? turn(work) : work;
       if (next) yield* advance(next);
     });
-
-  const logged =
-    (root: string) =>
-    <A, E, R>(work: Effect.Effect<A, E, R>) =>
-      work.pipe(
-        Effect.asVoid,
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.interrupt
-            : Effect.logError("publish: approved set stopped", { root, cause }),
-        ),
-      );
 
   const drive = (root: string) =>
     read(root).pipe(
@@ -463,26 +545,60 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       alone(root),
       logged(root),
     );
+  return { advance, drive };
+}
+type Runner = Services & ReturnType<typeof execution>;
 
-  const check = Effect.fn("publish.recheck")(function* (ship: Ship, at: number) {
-    const row = ship.rows[at];
-    if (row.push) {
-      if (replayBase(row) && !row.tip) return { state: "waiting" as const };
-      const seen = yield* Effect.promise(() => pushed(due(ship, row.push!, row.tip)));
-      return seen
-        ? noted(seen, row.remark)
-        : { state: "unknown" as const, note: "The server restarted while it was pushing." };
-    }
-    if (row.effect.type === "post" && row.account) {
-      const { effect, account, revision } = row;
-      return yield* Effect.promise(() => confirm(effect, { account, revision }));
-    }
-    return yield* Effect.promise(() => landed(local(row)!, row));
-  });
+const logged =
+  (root: string) =>
+  <A, E, R>(work: Effect.Effect<A, E, R>) =>
+    work.pipe(
+      Effect.asVoid,
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logError("publish: approved set stopped", { root, cause }),
+      ),
+    );
 
+const check = Effect.fn("publish.recheck")(function* (ship: Ship, at: number) {
+  const row = ship.rows[at];
+  if (row.push) {
+    if (replayBase(row) && !row.tip) return { state: "waiting" as const };
+    const target = due(ship, row);
+    if ("state" in target) return target;
+    const seen = yield* Effect.promise(() => pushed(target));
+    return seen
+      ? noted(seen, row.remark)
+      : { state: "unknown" as const, note: "The server restarted while it was pushing." };
+  }
+  if (row.effect.type === "post" && row.account) {
+    const { effect, account, revision } = row;
+    return yield* Effect.promise(() => confirm(effect, { account, revision }));
+  }
+  return yield* Effect.promise(() => landed(local(row)!, row, row.rebase?.submitted));
+});
+
+function recovery(runner: Runner) {
+  const { read, save, record, deliver, end, advance } = runner;
   const verified = Effect.fn("publish.verified")(function* (ship: Ship) {
     const at = ship.rows.findIndex((row) => row.state === "started" && !handed(row));
-    const next = at < 0 ? ship : put(ship, at, yield* check(ship, at));
+    const row = ship.rows[at];
+    const paused = row?.rebase;
+    let next = ship;
+    if (paused && (paused.phase === "paused" || !row.tip)) {
+      const why = limit(paused) ?? (yield* blocked(runner, ship, paused));
+      if (why) {
+        yield* end(put(ship, at, { state: "failed", note: why }), true);
+        return;
+      }
+      if (paused.phase === "applying") {
+        const { submitted, ...fields } = paused;
+        const reason = "The server restarted before applying the rebase.";
+        const rebase = { ...fields, phase: "paused" as const, reason };
+        next = owe(put(ship, at, { state: "started", rebase, note: reason }), { item: row.item.id });
+      }
+    } else if (row) next = put(ship, at, outcomeNote(row, yield* check(ship, at)));
     if (next !== ship) yield* save(next);
     yield* record(next);
     return next;
@@ -505,7 +621,8 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       }
       const held = ship.rows.find(local);
       if (held && !ship.ended) candidates.set(root, local(held)!);
-      yield* advance(yield* verified(ship));
+      const next = yield* verified(ship);
+      if (next) yield* advance(next);
     }).pipe(alone(root), logged(root));
 
   const abandon = (root: string) =>
@@ -514,17 +631,173 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       if (!ship || foreign(ship.owner)) return;
       if (ship.ended) yield* deliver(ship);
       else {
-        const { rows, ...rest } = yield* verified(ship);
+        const next = yield* verified(ship);
         const note = "Its session was deleted before it was reported.";
-        yield* end({
-          ...rest,
-          rows: rows.map((row) => (row.state === "started" ? { ...row, state: "unknown" as const, note } : row)),
-        });
+        if (next)
+          yield* end(
+            {
+              ...next,
+              rows: next.rows.map((row) =>
+                row.state !== "started"
+                  ? row
+                  : {
+                      ...row,
+                      state: row.rebase?.phase === "paused" ? ("failed" as const) : ("unknown" as const),
+                      note,
+                    },
+              ),
+            },
+            true,
+          );
       }
-      yield* storage.remove(prefix + root);
+      yield* runner.ctx.storage.remove(prefix + root);
       running.delete(root);
     }).pipe(alone(root), logged(root));
+  return { resume, abandon };
+}
 
+function active(ship: Ship | undefined, phase: Rebase["phase"]) {
+  if (!ship || ship.ended || foreign(ship.owner) || !shipping(ship.root, ship.callID)) return;
+  const started = ship.rows.filter((row) => row.state === "started");
+  const row = started[0];
+  if (started.length !== 1 || row.rebase?.phase !== phase) return;
+  return { ship, row, at: ship.rows.indexOf(row), paused: row.rebase };
+}
+
+const cancel = Effect.fn("publish.cancelRebase")(function* (runner: Runner, root: string, why?: string) {
+  const original = active(yield* runner.read(root), "paused");
+  if (!original) return false;
+  return yield* Effect.gen(function* () {
+    const current = active(yield* runner.read(root), "paused");
+    if (!current || original.ship.callID !== current.ship.callID || original.at !== current.at) return false;
+    const { ship, at, paused } = current;
+    const note = why ?? limit(paused) ?? (yield* blocked(runner, ship, paused));
+    if (!note) return false;
+    yield* runner.end(put(ship, at, { state: "failed", note }), true);
+    return true;
+  }).pipe(alone(root));
+});
+
+const applyRebase = Effect.fn("publish.applyRebase")(function* (runner: Runner, expected: Ship) {
+  const current = active(yield* runner.read(expected.root), "applying");
+  if (
+    !current ||
+    current.ship.callID !== expected.callID ||
+    current.row.tip ||
+    !current.paused.submitted ||
+    !isDeepStrictEqual(current.paused, expected.rows[current.at]?.rebase)
+  )
+    return;
+  const { row, ship, at } = current;
+  const work = runItem(runner, ship, at);
+  const next = yield* local(row) ? turn(work) : work;
+  yield* runner.advance(next);
+});
+
+const refuse = (message: string) => new Tool.Error({ message });
+const failure = (error: unknown) =>
+  error instanceof Tool.Error
+    ? error
+    : refuse("Publish could not confirm the rebase state. Check the set before proceeding.");
+function working(session: Session.Info) {
+  const { busy, idle } = session.time;
+  return busy && (!idle || DateTime.toEpochMillis(idle) < DateTime.toEpochMillis(busy));
+}
+
+const rebase = Effect.fn("publish.rebase")(function* (
+  runner: Runner,
+  context: Tool.Context,
+  input: Submission,
+  run: { scope: Scope.Scope; closed?: boolean },
+) {
+  const { sessionID: root } = context;
+  const { ctx, read, save, end } = runner;
+  if (run.closed || context.agent !== "collab" || context.automation || context.codemode)
+    return yield* refuse("Only a running top-level Collab can submit a rebase.");
+  const current = active(yield* read(root), "paused");
+  if (!current || current.row.item.id !== input.item) return yield* refuse(`No paused rebase for ${input.item}.`);
+  const { ship, row, at, paused } = current;
+  const fail = (currentShip: Ship, note: string) =>
+    end(put(currentShip, at, { state: "failed", note }), true).pipe(Effect.andThen(refuse(note)));
+  const why = limit(paused) ?? (yield* blocked(runner, ship, paused));
+  if (why) return yield* fail(ship, why);
+  const session = yield* ctx.session.get({ sessionID: root }).pipe(Effect.orDie);
+  if (!working(session)) return yield* refuse("Only a running top-level Collab can submit a rebase.");
+  const counted = { ...paused, attempts: paused.attempts + 1 };
+  const pending = put(ship, at, { state: "started", rebase: counted });
+  yield* save(pending);
+  const verdict = yield* Effect.exit(evaluate(ctx, row, counted, input));
+  const closed = expired(counted) ? "The rebase approval expired." : yield* blocked(runner, pending, counted);
+  if (closed) return yield* fail(pending, closed);
+  if (Exit.isFailure(verdict)) {
+    const error = Cause.squash(verdict.cause);
+    const problem = line(error instanceof Error ? detailOf(error) : "The rebase could not be verified.");
+    const left = counted.maxAttempts - counted.attempts;
+    if (left) return yield* refuse(`${problem} ${left} rebase attempt${left === 1 ? "" : "s"} left.`);
+    return yield* fail(pending, `${problem} Rebase attempt limit reached. Offer a new set.`);
+  }
+  const applying = put(pending, at, {
+    state: "started",
+    rebase: { ...counted, phase: "applying", submitted: verdict.value },
+    note: "Checking the mechanical rebase.",
+  });
+  yield* save(applying).pipe(
+    Effect.andThen(applyRebase(runner, applying).pipe(alone(root), logged(root), Effect.forkIn(run.scope))),
+    Effect.uninterruptible,
+  );
+  return { content: "Mechanical rebase verified. Running isolated checks and landing now; the result will follow." };
+});
+
+function rebases(runner: Runner) {
+  const clear = (root: string, why?: string) => cancel(runner, root, why).pipe(logged(root));
+  const sweep = Effect.suspend(() =>
+    Effect.forEach(
+      [...running.keys()],
+      (root) =>
+        runner.read(root).pipe(
+          Effect.flatMap((ship) => {
+            const item = active(ship, "paused");
+            return item && expired(item.paused) ? clear(root) : Effect.void;
+          }),
+          logged(root),
+        ),
+      { discard: true },
+    ),
+  );
+  const withdrawPaused = (root: string) =>
+    cancel(runner, root, "Abandoned paused rebase before landing.").pipe(Effect.mapError(failure));
+  return {
+    rebase: (context: Tool.Context, input: Submission, run: { scope: Scope.Scope; closed?: boolean }) =>
+      rebase(runner, context, input, run).pipe(alone(context.sessionID), Effect.mapError(failure)),
+    withdrawPaused,
+    clear,
+    sweep,
+  };
+}
+
+const create = (
+  base: Pick<Ship, "root" | "callID" | "form" | "said" | "since">,
+  rows: readonly Omit<Row, "state">[],
+  decisions?: readonly Decision[],
+): Ship => ({
+  ...base,
+  ...decisions?.flatMap((item) => (item.kind === "changes" ? { request: item.request } : []))[0],
+  ...((base.form ?? base.said) && { retire: true }),
+  owner: self(),
+  at: Date.now(),
+  notices: [],
+  rows: rows.map((row, index) => ({
+    ...row,
+    state: row.go || decisions?.[index].kind === "approved" ? "waiting" : "held",
+  })),
+});
+
+export function ships(ctx: Plugin.Context, hooks: Hooks) {
+  const base = store(ctx, hooks);
+  const services = { ...base, ...delivery(base) };
+  const runner = { ...services, ...execution(services) };
+  const { read, save, drive } = runner;
+  const { storage } = ctx;
   const report = Effect.fn("publish.report")(function* (root: string, { item, outcome, note }: Report) {
     const ship = yield* read(root);
     const at = ship?.rows.findIndex((row) => row.item.id === item && row.state === "started" && handed(row)) ?? -1;
@@ -532,23 +805,6 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     const notices = ship.notices.map((notice) => (notice.delivered ? notice : { ...notice, delivered: true }));
     yield* save(put({ ...ship, notices }, at, { state: outcome, note, reported: true }));
     return true;
-  });
-
-  const create = (
-    base: Pick<Ship, "root" | "callID" | "form" | "said" | "since">,
-    rows: readonly Omit<Row, "state">[],
-    decisions?: readonly Decision[],
-  ): Ship => ({
-    ...base,
-    ...decisions?.flatMap((item) => (item.kind === "changes" ? { request: item.request } : []))[0],
-    ...((base.form ?? base.said) && { retire: true }),
-    owner: self(),
-    at: Date.now(),
-    notices: [],
-    rows: rows.map((row, index) => ({
-      ...row,
-      state: row.go || decisions?.[index].kind === "approved" ? "waiting" : "held",
-    })),
   });
 
   const list = () =>
@@ -583,13 +839,13 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     read,
     save,
     drive,
-    resume,
+    ...recovery(runner),
+    ...rebases(runner),
     report: (root: string, given: Report) => report(root, given).pipe(alone(root)),
     create,
     list,
     adopt,
     busy,
-    abandon,
   };
 }
 export type Ships = ReturnType<typeof ships>;

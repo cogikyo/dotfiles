@@ -19,6 +19,7 @@ import {
   answering,
   current,
   type Entry,
+  here,
   invalidate,
   offers,
   onPublishReleased,
@@ -34,8 +35,7 @@ import { grace, type Saved } from "./saved.ts";
 import { kinds } from "./set.ts";
 import { find, tell } from "./tell.ts";
 
-export const here = (run: Run, { directory, workspaceID }: { directory: string; workspaceID?: string }) =>
-  directory === run.ctx.location.directory && workspaceID === run.ctx.location.workspaceID;
+export { here };
 
 const discard = Effect.fn("publish.discard")(function* (run: Run, sessionID: Session.ID) {
   const release = tryReserveAdmission(sessionID);
@@ -183,6 +183,8 @@ const unconfirmed = () =>
 
 export const withdraw = Effect.fn("publish.withdraw")(function* (active: Run, { sessionID }: Tool.Context) {
   const entry = offers.get(sessionID);
+  if (!entry && (yield* active.ships.withdrawPaused(sessionID)))
+    return { content: "Abandoned paused rebase before landing." };
   if (!entry) return yield* withdrawSaved(active, sessionID);
   if (!entry.offered || !current(entry)) return yield* missing();
   const run = entry.owner;
