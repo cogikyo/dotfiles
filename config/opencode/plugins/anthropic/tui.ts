@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin/tui";
-import { picks, pool } from "../sessions/picks.ts";
+import { fallback as picks, pool } from "../sessions/picks.ts";
 import { all, pick } from "./pool.ts";
 
 type Ref = { providerID: string; modelID: string };

@@ -1755,7 +1755,7 @@ The log includes exit details and redacted excerpts.
 
 On a cap or credential failure, roots try the other main account before Trend.
 A main root can use Trend without saving it as the session model and returns to a usable main account on the next request.
-Even a root with `metadata.pinned: true` can use another account without changing its saved model.
+Even a root with a [model pin](#default-model) can use another account without changing its saved model.
 Children and explicit Trend roots can also [fail over](anthropic/README.md#usage-caps-and-failover) on credential errors.
 
 ### When prompt changes take effect
@@ -2420,17 +2420,10 @@ Use `/role` in an open top-level session to preview the scope and title before a
 Roles grant no permissions. A fork does not inherit the original session's role.
 Clearing a role keeps the title and ends any [Owner discussion](#focus) without changing a workflow.
 
-Without a [Dashboard default](#default-model), changing roles with `/role` or `session_role` uses the first Ctrl+M pick in `sessions/picks.ts`.
-A role given to [`session_create`](#launch) does the same at the session's first prompt.
-Optional `${XDG_STATE_HOME:-~/.local/state}/opencode/role-defaults.json` overrides that baseline per role live without a reload.
-It holds a partial JSON object mapping role keys (`owner`, `coordinator`, `task`, `ongoing`) to pick names from `sessions/picks.ts` (`astra`, `neon`, `opus`), deriving the model, effort, and pool from those picks.
-A missing, unreadable, malformed, or non-object file falls back to the first Ctrl+M pick, and unknown keys or invalid values are ignored per role without failing the session.
-
-Existing unsettled role sessions get their first check at the next prompt or idle inbox input, while settled sessions keep their current model even if role defaults change.
-Automatic role routing and quota recovery use Trend only when neither main Claude account has room.
-Manually selected Trend Opus `xhigh` still counts as using the Opus default.
-The plugin skips pinned sessions (`metadata.pinned: true`) and waits for a capped default to reopen.
-Scope edits leave the model alone, and later model or effort changes from Ctrl+M, Lab, or `session_model` stick.
+Open Collab roots outside automation and `REFUSALS` follow their role's [Dashboard default](#default-model).
+Owner, Coordinator (PM), Maintainer and Contributor each have one.
+An unassigned session uses Contributor's, so assigning Contributor or editing a scope leaves the model alone.
+Changing roles ends an agent's temporary choice but keeps your pin.
 
 Only top-level sessions outside automation runs can call `session_role`.
 Targets must be open roots and can't be other sessions hidden by `REFUSALS`, including forks.
@@ -2536,11 +2529,10 @@ A newer event invalidates the retry even if the title looks unchanged.
 
 ### Model and title controls
 
-`sessions/server.ts` also exposes `tools.opencode.session_model` to switch a top-level session's stored model to a `provider/model#variant` ref.
-It validates the ref against available models and starts no turn. [Mail](#mail) has separate wake rules.
-With a [default model](#default-model) saved, a busy session or one with a staged undo switches once that settles.
-Only top-level sessions can call it.
-It refuses child sessions, other sessions flagged `REFUSALS` and sessions waiting for a [usage reset](#quota-recovery).
+`tools.opencode.session_model` lets a top-level session choose a listed `provider/model#variant` for an open Collab root.
+The choice is temporary even if you requested it.
+It starts no turn and refuses pins, children, `REFUSALS`, automation and sessions waiting for a [usage reset](#quota-recovery).
+See [Default model](#default-model) for timing and pins.
 
 Lab's `setModel` accepts any listed model and defaults to its own variant if omitted.
 For `claude` it uses the [in-session picker](#anthropic), restricted to accounts listing both.
@@ -2729,21 +2721,31 @@ The table is created without raising `version`, so older plugin code still opens
 
 ### Default model
 
-Apply on the Dashboard saves one default model for every open top-level Collab session.
-Until the first Apply, nothing is saved and every session keeps its model.
+On the Dashboard, hold a model card's top right corner and choose the roles that should use it.
+Setting a role's default changes only that role, even if you pick the same model.
+Without a saved default, sessions keep their models until you set all four roles together.
 
-- **Idle sessions** switch right away. Only a session [waiting for a usage reset](#quota-recovery) starts a turn.
+Each eligible root uses the first choice that applies:
+
+1. **Your pin** lasts across default and role changes until you clear it in Lab's model picker.
+   - Pick a model in Lab, even the current one, or change the model or effort in the terminal.
+   - Reselecting the current model in the terminal records nothing.
+   - Lab's pin button keeps the target model even while another model serves the session.
+2. **An agent's choice** lasts until you set that role's default again or the session changes roles.
+   - This includes `session_model` and `model` at launch, even if you asked for the switch.
+3. **The role default** applies to new and existing sessions, including parked ones.
+   - A fork inherits no role, pin or temporary choice.
+
+Grok 4.7 at `high` is available for roots.
+The Ctrl+M cycle, child fallback and usage limit card keep Opus, Astra and Neon at `xhigh`.
+
+- **Idle sessions** switch without a turn. Parked sessions stay parked.
   One whose folder isn't loaded yet switches when it loads.
+- **Usage waits** resume early on a switch to a different model for that session.
+  Setting another role or changing only the login or effort doesn't wake it.
 - **Busy sessions** finish the current reply and every queued one on the old model, then switch.
-- **New sessions and forks** start on the default.
-  A new session keeps its own model if `session_create` was given one, or if it was created with a different model than Home shows by default.
-- **A model picked for one session** stays until the next Apply, except when only the OpenAI login changes.
 - **Child, closed, archived, automation and `REFUSALS` sessions** are never switched.
 - **A session with a staged undo** switches after the undo is cleared or committed.
-
-While a Dashboard default is saved, file-based role defaults don't apply.
-Unless the session has an explicit pick, new or promoted PMs use Opus `xhigh`, and other launches use `prefer` before the Dashboard default.
-The native TUI records no change when you reselect the current model.
 
 A session stays put while its target model has no open account.
 The plugin checks again every five seconds and at the next prompt or idle.
@@ -2753,20 +2755,17 @@ The failed model stays out of automatic selection until the reported reset, or f
 It can return sooner if it completes a turn or a fresh usage reading shows room.
 To allow for reporting delays, the reading must come at least two minutes after the plugin marked the model unavailable.
 The plugin saves this deadline under `reply-defaults/limits/` so a restart can't erase it.
-A later Apply or pick of that model overrides the wait.
+Setting that role's default or choosing a different target overrides the wait for that model.
 
 **An OpenAI default** can use Auto, Cogikyo or Trend.
-Changing only the login keeps individual picks and their revisions, even when the pick matches the default model and effort.
-Only sessions following the default take the new login preference, starting on their next turn.
+Only sessions following that role's default take the new login preference, starting on their next turn.
 The [guard](#openai-guard) keeps the current turn's preference across tool calls and plugin reloads, but a host restart loses it.
 The first step of a queued turn can take the latest preference before the session goes idle.
 A steer extends the same turn, even between replies, until the session goes idle or the host marks a new first step.
-Changing the model or effort still follows the Apply rules above.
 
-Only `setOrchestratorDefault` and the global choice in `orchestratorDefault` use `openai-cogikyo` and `openai-trend` as aliases.
+Role defaults use `openai-cogikyo` and `openai-trend` as aliases.
 Both use the models and efforts offered by `openai`.
 Session models, launches and each root's `next` stay on `openai`.
-The global revision changes on every Apply, and sessions following the default take that revision.
 
 **A Claude default** either uses the `claude` pool or names one account.
 On the pool, the main accounts count as one model, so a session never switches just to change account.
@@ -2779,8 +2778,7 @@ A default that names `anthropic-cullyn`, `anthropic-personal` or `anthropic` (Tr
 - **While it's unavailable**, a session on a usable main account stays there and others follow the pool.
   - It doesn't follow the pool's ranking after that, since each move costs the session its prompt cache.
   - It returns at its next prompt or idle after the named account has room and fresh credentials.
-- **Changing only the Claude account in one session** isn't a pick, so the session returns to the named account.
-  - A Claude pick saved through `setModel` still means the pool, or Trend if the pick named Trend.
+- **Changing only the Claude account in the terminal** isn't a pick, so the session returns to the named account.
 
 Room comes from the [lanes](#lanes) picker, which treats Trend's 5-hour window as full at 90%.
 
@@ -2789,15 +2787,20 @@ Two cases can still give one reply on the old model before the session switches:
 - A session cut off by a host crash still reads as busy until its next reply ends.
 - A session with no agent can be woken without a prompt, such as by mail, before its folder has loaded.
 
-`sessions/align.ts` does the switching, and `sessions/choices.ts` keeps the default and each session's pick under `${XDG_STATE_HOME:-~/.local/state}/opencode/reply-defaults/`.
-Picks come from the host's own history of model switches, so they survive a plugin reload or host restart.
+`sessions/choices.ts` resolves the target from `${XDG_STATE_HOME:-~/.local/state}/opencode/reply-defaults/`.
+`global.json` holds the four entries, the revision for the next save and the original picks folder and history start.
+The plugin reads the old default as all four entries with its original selection time.
+It leaves `global.json` unchanged until the first default save.
+Existing automatic preferences and unobserved launches become temporary choices.
+Every other recorded pick becomes a pin.
+
+`sessions/switches.ts` reads terminal switches before `sessions/align.ts` moves the root.
+Each root's file keeps its choice or Follow record outside undo history.
+An automatic switch records the cursor and both models before it runs, so the next read can recognize it after a restart.
 In a new session, the terminal can switch to Home's model by itself before the first prompt, so such a switch isn't read as a pick; pressing Esc on the first prompt can rarely hide a real pick of that model.
 
-**Before rolling back OpenAI pins**, release any active pin to Auto and confirm the default reads `openai`.
-Let pending model changes finish.
-Back up `reply-defaults/` and move the emergency file aside with permission, or the old guard will put Cogikyo first again.
-The old plugin can run the saved model but ignores `global.json`'s `openai` field and looks for picks under `revision` instead of `picks`.
-If `picks` names a different directory, copy its contents to the `revision` directory before loading the old plugin, or it can switch those sessions back to the default.
+**Fix forward** after the first role save, pin or Follow.
+The old plugin can undo a Follow, lose pins and overwrite separate role settings.
 
 > [!WARNING] Switch a top-level session's model with `assign`, and create one with `starting`
 >
@@ -2808,7 +2811,10 @@ If `picks` names a different directory, copy its contents to the `revision` dire
 
 **Reading the Dashboard default**
 
-`orchestratorDefault` distinguishes no saved default (`active: false`) from an unavailable one (`null`).
+`roleDefaults` distinguishes no saved default (`active: false`) from an unavailable one (`null`).
+An active reply has `roles`, one global `revision` and `next` for the covered roots.
+Only your pins have `pinned: true`.
+For older clients `orchestratorDefault` returns Contributor's entry with that same global revision and omits pin flags.
 `next` shows each session's intended model, even after it switches, including a named Claude account while capped.
 `account` predicts the usage card for a **new** session and can change without a new revision.
 It's absent for unsupported providers, when nothing is open or when the read takes over 500 ms.
@@ -2818,22 +2824,27 @@ If the login's status or usage is unknown, the forecast stays blank because the 
 Its usage cards are `openai` for Cogikyo and `openai-trend` for Trend.
 On Auto, older OpenAI sessions without a saved login use the [active connection](#openai-guard) instead.
 
-`orchestratorDefault` reports `null` when a required method is missing, a session it prompted or saw start went idle more than 5 seconds ago without an end event, or a switch reports success but the old model is still stored.
+Both reads report `null` when a required method is missing, a session the plugin prompted or saw start went idle more than 5 seconds ago without an end event, or a switch reports success but the old model is still stored.
 The next end event or clean switch restores the saved default with the same revision.
 One session failing to switch for any other reason leaves the default active.
 
-While it reports `null`, `setModel` accepts a missing revision and saves the pick for when the default comes back.
-If the saved default can't be read, picks work as if nothing were saved, and `setOrchestratorDefault` refuses with `unsupported` and leaves the file alone.
-The first call after it can be read again starts saving those picks, so `next` can be out of date in that one reply.
+`setRoleDefaults` takes the global `expectedRevision` and one or more distinct roles in Dashboard order.
+It saves them in one write, then schedules the switches.
+Untouched roles keep their selection times and revisions.
+`setOrchestratorDefault` returns `unsupported` once role defaults exist.
+
+`setModel` requires the root's current `next` revision while `roleDefaults` is active.
+If the read returns `null` but the saved target is still readable, `setModel` accepts a pick without a revision.
+On a root running another agent, an empty or missing revision allows a plain switch without a pin.
+`followDefault` requires a pin and its current `next` revision.
+The caller supplies a fresh UUIDv4 `revision` for a role save or Follow.
+Read back that exact token on the global default or the root's `next` entry to confirm the write.
+Replaying the latest successful request with the same inputs changes nothing.
 
 A session with no agent uses its folder's default agent, which is only known once that folder's plugins have loaded.
-`orchestratorDefault` waits up to 8 seconds for that, then logs the folder and leaves only its sessions with no agent out of `next`.
+The plugin waits up to 8 seconds for that, then logs the folder and leaves only its sessions with no agent out of `next`.
 Later calls skip that folder until it loads, and a pick there fails at once instead of counting as uncovered.
-`setModel` and `setOrchestratorDefault` first wait for the folder they are called in, so they accept models that only its `opencode.json` defines.
-
-`setOrchestratorDefault` returns once the default is saved, without waiting for sessions to switch.
-It and `setModel` refuse with `stale` when `expectedRevision` isn't the current one.
-For a session the default doesn't cover, such as one running another agent, `setModel` takes an empty or missing revision and refuses any other.
+`setModel` and `setRoleDefaults` first wait for the folder they are called in, so they accept models that only its `opencode.json` defines.
 
 ### Quota recovery
 
@@ -3348,9 +3359,9 @@ Give a title and an existing directory (absolute, `~` or `~/…`).
 Only the user can request an idle start. Otherwise supply a self-contained first prompt; the new session has none of this conversation.
 Name a visible primary agent there or omit it to use that directory's default.
 The new root records the caller as its [reporting link](#roles-and-model-defaults) in `metadata.origin`.
-An explicit `provider/model#variant` must be listed and pins the session, skipping Claude's first-turn ranking.
-Use `prefer` instead of `model` for an unpinned preference that yields to the PM standard.
-Otherwise the session inherits the caller's model at creation, subject to the [saved default](#default-model) or [role defaults](#roles-and-model-defaults).
+Pass `role` at creation so the first prompt uses the right [Dashboard default](#default-model).
+Omit `model` to follow it. Without a saved default, the session inherits the caller's model.
+An explicit `provider/model#variant` must be listed in the destination and is temporary even when you asked for it.
 
 An initial role follows [`session_role`](#roles-and-model-defaults) rules, sets the title if needed and loads the role file on the first request.
 `role.requested` covers assigning Owner or PM, separately from opening the session.
@@ -3982,12 +3993,12 @@ On each Collab `context` request, the hook also checks the root's [assigned role
 An open root with a valid assignment gets one separate system entry from `collab/roles/owner.md`, `collab/roles/contributor.md`, `collab/roles/maintainer.md`, or `collab/roles/coordinator.md`.
 The hook omits the entry if the role file is missing or blank.
 The entry names the role file, states the assigned role for Contributors and Maintainers, and quotes the scope as a label only.
-It shows the role's default model and effort and whether the request uses them.
+It shows the target model, effort and source and whether the request uses them.
 It grants no permissions.
 An automation wake keeps the assigned root's role.
 Children, `ses_aut_` sessions, inherited fork assignments, and closed, archived, or research sessions get none.
 Titles do not assign roles.
-Reassignment, clearing the role, and edits to the role file or `role-defaults.json` take effect on the next request, even while Claude keeps the model block warm.
+Role changes, edits to the role file and changes to the target appear on the next request, even while Claude keeps the model block warm.
 
 The plugin records the files each session last sent as a list of labels in plugin KV `sent/<sessionID>`.
 Model labels are `collab/<family>.md`.

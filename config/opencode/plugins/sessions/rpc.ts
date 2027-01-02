@@ -3,7 +3,7 @@ import { Schema } from "effect";
 import { RootID } from "../focus/rpc.ts";
 import { alnum, MAX_CHARS, MAX_WORDS, tokens } from "../retitle/case.ts";
 import { fits } from "./park.ts";
-import { Assignment } from "./roles.ts";
+import { Assignment, Effective } from "./roles.ts";
 import { methods } from "./snooze/terms.ts";
 import { split } from "./tags.ts";
 
@@ -57,13 +57,35 @@ export const Choice = Schema.Struct({
   expectedRevision: Schema.optional(Schema.String),
 });
 
-const Next = Schema.Struct({ ...model, revision: Schema.String.check(Schema.isUUID(4)) });
+const revision = Schema.String.check(Schema.isUUID(4));
+const Next = Schema.Struct({ ...model, revision });
 const Active = Schema.Struct({
   active: Schema.Literal(true),
   ...Next.fields,
   next: Schema.Record(Schema.String, Next),
 });
 export const Apply = Schema.Struct({ ...Next.fields, expectedRevision: Schema.String });
+const Roles = Schema.Array(Effective).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(4),
+  Schema.makeFilter(
+    (roles) =>
+      roles.every((role, i) => !i || Effective.literals.indexOf(roles[i - 1]) < Effective.literals.indexOf(role)) ||
+      "List each role once, in Dashboard order.",
+  ),
+);
+export const SetDefaults = Schema.Struct({
+  ...Next.fields,
+  roles: Roles,
+  expectedRevision: Schema.Union([revision, Schema.Literal("")]),
+});
+export const Follow = Schema.Struct({ sessionID: RootID, revision, expectedRevision: revision });
+const Applied = Schema.Struct({
+  active: Schema.Literal(true),
+  revision,
+  roles: Schema.Record(Effective, Schema.Struct({ ...model, account: Schema.optional(Schema.String) })),
+});
+const Intent = Schema.Struct({ ...Next.fields, pinned: Schema.optionalKey(Schema.Literal(true)) });
 
 const refused = Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String }));
 const unchanged = Schema.Struct({ sessionID: Schema.String, stopped: Schema.optionalKey(Schema.Literal(true)) });
@@ -73,6 +95,13 @@ export const stoppedPark = Schema.is(
 const refusals = { stale: refused, child_session: refused, refusals: refused };
 export const refusal = Schema.is(Schema.Struct({ type: Schema.Literals(["stale", "child_session", "refusals"]) }));
 const rejected = Schema.toStandardSchemaV1(Schema.Struct({}));
+const applyErrors = {
+  stale: rejected,
+  unsupported: rejected,
+  provider_refused: rejected,
+  model_unavailable: rejected,
+  variant_unavailable: rejected,
+};
 
 const Fill = Schema.Struct({ tokens: Schema.Finite, limit: Schema.optional(Schema.Finite) });
 
@@ -341,13 +370,28 @@ export const api = Rpc.define({
     setOrchestratorDefault: {
       input: Schema.toStandardSchemaV1(Apply),
       output: Schema.toStandardSchemaV1(Active),
-      errors: {
-        stale: rejected,
-        unsupported: rejected,
-        provider_refused: rejected,
-        model_unavailable: rejected,
-        variant_unavailable: rejected,
-      },
+      errors: applyErrors,
+    },
+    roleDefaults: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ roots: Schema.Array(Schema.String) })),
+      output: Schema.toStandardSchemaV1(
+        Schema.NullOr(
+          Schema.Union([
+            Schema.Struct({ active: Schema.Literal(false) }),
+            Schema.Struct({ ...Applied.fields, next: Schema.Record(Schema.String, Intent) }),
+          ]),
+        ),
+      ),
+    },
+    setRoleDefaults: {
+      input: Schema.toStandardSchemaV1(SetDefaults),
+      output: Schema.toStandardSchemaV1(Applied),
+      errors: applyErrors,
+    },
+    followDefault: {
+      input: Schema.toStandardSchemaV1(Follow),
+      output: Schema.toStandardSchemaV1(Next),
+      errors: { ...refusals, not_pinned: refused },
     },
     setModel: {
       input: Schema.toStandardSchemaV1(Choice),

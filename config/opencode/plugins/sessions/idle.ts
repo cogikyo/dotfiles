@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { Option, Schema } from "effect";
 import type { running } from "../run/state.ts";
 import { reader as setAside } from "./aside.ts";
+import { current, resolved } from "./choices.ts";
 import { halts, holds, humanInput } from "./hold.ts";
 import { told, type Notice } from "./ledger.ts";
 import { decided, landing, noted, settlers } from "./notes.ts";
@@ -310,12 +311,13 @@ function candidate(row: Root) {
 
 function remarks(row: Root, metadata: Readonly<Record<string, unknown>> | null | undefined, role: Scanned["role"]) {
   const outcome = row.outcome === "failed" || row.outcome === "interrupted" ? row.outcome : "other";
+  const choice = current();
   return [
     role === "invalid" && "role invalid",
     row.busy === null && "draft",
     !!row.revert && "revert",
     row.outcome !== null && row.outcome !== "succeeded" && `outcome ${outcome}`,
-    metadata?.pinned === true && "pinned",
+    choice && resolved(choice, { id: row.id, metadata }).source === "pin" && "pinned",
   ].filter((note) => typeof note === "string");
 }
 

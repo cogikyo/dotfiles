@@ -4,10 +4,13 @@ import { Schema } from "effect";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { isCollab } from "../collab/rules.ts";
 import { trimmed } from "../mail/letter.ts";
 import { located } from "../mail/store.ts";
+import { starting } from "../sessions/align.ts";
+import { current, temporary } from "../sessions/choices.ts";
 import { available } from "../sessions/model.ts";
-import { automated, Birth, grants, kind, leads, naming, proposal, roles } from "../sessions/roles.ts";
+import { automated, Birth, effective, grants, kind, leads, naming, proposal, roles } from "../sessions/roles.ts";
 import { dispatch } from "../sessions/snooze/ledger.ts";
 import { tag } from "../sessions/tags.ts";
 import { ran } from "../workflow/review.ts";
@@ -23,10 +26,8 @@ const Input = Schema.Struct({
     description: "Primary agent ID. Omit to use the configured default primary agent.",
   }),
   model: Schema.optional(Schema.Trim.check(Schema.isNonEmpty())).annotate({
-    description: "Pin `provider/model#variant` over the session defaults. Omit `#variant` for the default effort.",
-  }),
-  prefer: Schema.optional(Schema.Trim.check(Schema.isNonEmpty())).annotate({
-    description: "Unpinned `provider/model#variant` to use unless the PM standard applies.",
+    description:
+      "Start on `provider/model#variant` instead of the role's default. Lasts until the user next sets that default or the role changes. Omit `#variant` for the default effort.",
   }),
   role: Schema.optional(Birth).annotate({
     description:
@@ -46,7 +47,7 @@ const Output = Schema.Struct({
 });
 
 const description = [
-  "Create a top-level session and optionally send its first message. Omit model for PM Opus xhigh or prefer, then the Dashboard default. Without a Dashboard default, role defaults apply before this session's model.",
+  "Create a top-level session and optionally send its first message. Omit model to follow the Dashboard default for its role.",
   "Load the spinoff skill first. Only Owners and PMs can open one without the user's yes, and they tell the user about each one.",
   "Unless requested is true, the new session only reads and plans, and can't open others, until the user runs its plan.",
   "The new session is independent of this one: it is not a lane and it runs unattended until the user opens it.",
@@ -122,12 +123,18 @@ export default Plugin.define({
             if (agent.mode === "subagent" || agent.hidden)
               throw new Error(`session_create: ${input.agent} is not a selectable primary agent`);
           }
-          if (input.model && input.prefer) throw new Error("session_create: pass model or prefer, not both");
           const born = input.role && birth(input.role, input.title, caller, context);
-          const pm = born?.sessionRole.role === "coordinator";
-          const pick = input.model ?? input.prefer;
-          const model = pick ? await available(ctx, "session_create", pick) : caller.model;
           const title = born?.title ?? input.title;
+          const role = effective(born?.sessionRole);
+          const mark = tag(title);
+          const location = { directory };
+          const agent = input.agent ?? (await ctx.agent.list({ location })).data[0]?.id;
+          const choice = isCollab(agent) && !mark?.state && !mark?.flags.includes("refusals") && current();
+          const selected = input.model && (await available(ctx, "session_create", input.model, location));
+          const model =
+            selected ||
+            (choice && (await starting((await ctx.model.list({ types: ["chat"], location })).data, role))) ||
+            caller.model;
           if (generation !== dispatch(file, caller.id))
             throw new Error("Project hold changed. Recheck before opening a session.");
           const session = await ctx.session.create({
@@ -135,12 +142,10 @@ export default Plugin.define({
             title,
             agent: input.agent,
             model,
-            location: { directory },
+            location,
             metadata: {
               origin: context.sessionID,
-              ...(input.model ? { pinned: true } : {}),
-              ...(input.prefer && { prefer: input.prefer }),
-              ...(pm && { pmSince: Date.now() }),
+              ...(selected && choice && { launchModel: temporary(choice, role, selected) }),
               ...(input.requested ? {} : { unasked: true }),
               ...(born && { sessionRole: born.sessionRole }),
             },

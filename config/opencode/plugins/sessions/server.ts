@@ -10,6 +10,7 @@ import { api as focus, RootID } from "../focus/rpc.ts";
 import { deciding } from "../mail/admission.ts";
 import { cancel, nextSweep } from "../mail/backstop.ts";
 import { located, opened } from "../mail/store.ts";
+import { keep } from "../openai/preference.ts";
 import { shipping } from "../publish/set.ts";
 import { alignment } from "./align.ts";
 import { aside } from "./aside.ts";
@@ -17,11 +18,10 @@ import { carded, events, proposals } from "./ask.ts";
 import { Basis } from "./basis.ts";
 import { type Shaped, survey } from "./backlog.ts";
 import { saveCalls, type Refresh } from "./calls.ts";
-import { current as savedDefault, hiddenRoot } from "./choices.ts";
+import { hiddenRoot, saved as defaults } from "./choices.ts";
 import { measure } from "./context.ts";
 import { readDashboard } from "./dashboard.ts";
 import { admitted, requestedClear, watching } from "./decision.ts";
-import { applyDefault, modelChanged, newRole } from "./defaults.ts";
 import { opener } from "./handoff.ts";
 import { inventory, waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
@@ -29,7 +29,17 @@ import { jobs } from "./jobs.ts";
 import { readKpis } from "./kpis.ts";
 import { lookup } from "./lookup.ts";
 import { read } from "./messages.ts";
-import { catalog, models, orchestratorDefault, select, setModel, setOrchestratorDefault } from "./model.ts";
+import {
+  catalog,
+  followDefault,
+  models,
+  orchestratorDefault,
+  roleDefaults,
+  select,
+  setModel,
+  setOrchestratorDefault,
+  setRoleDefaults,
+} from "./model.ts";
 import { notices, parkNotice } from "./notices.ts";
 import { Asked, kinds, Park, parked, proofName, waitAlarm } from "./park.ts";
 import { settling } from "./proof.ts";
@@ -40,6 +50,7 @@ import { rename } from "./rename.ts";
 import {
   active,
   automated,
+  effective,
   leads,
   eligible,
   grants,
@@ -64,6 +75,7 @@ import { readProviderStats } from "./stats.ts";
 import { projects } from "./snooze/server.ts";
 import { idleGroups } from "./snooze/roster.ts";
 import { opening, stops } from "./stops.ts";
+import { identify, managed, observe } from "./switches.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
 import { releases } from "./unpark.ts";
 import { timers } from "./wait.ts";
@@ -226,8 +238,8 @@ const ModelInput = Schema.Struct({
 const ModelOutput = Schema.Struct({ sessionID: Schema.String, model: Schema.String });
 
 const modelDescription = [
-  "Switch a top-level session's stored model, validated against available models.",
-  "Starts no turn. Refuses child sessions, sessions waiting for usage to reset and other sessions flagged REFUSALS.",
+  "Switch an open Collab root temporarily, even when the user asked. Ends when its role changes or the user sets that role's Dashboard default.",
+  "Starts no turn. Refuses user pins, usage waits and REFUSALS sessions. For a lasting pin the user picks on Lab or changes the model or effort in the terminal.",
   "Only top-level sessions can call it.",
 ].join(" ");
 
@@ -463,17 +475,28 @@ export default Plugin.define({
       if (!eligible(session) || !unchanged(session, change)) return "stale";
       const { sessionRole, sessionOrder, sessionRoster, ...metadata } = session.metadata ?? {};
       if (under) metadata.origin = under;
+      const changed = effective(current) !== effective(next);
       const write = async (title?: string) => {
+        if (changed || under) {
+          const choice = defaults();
+          if (choice === null) throw new Error("sessions: unreadable model defaults");
+          if (choice) {
+            await identify(ctx, sessionID);
+            if (managed(ctx, session)) {
+              await observe(ctx, choice, session);
+              keep(ctx.app.channel, session, choice);
+              if (changed && session.outcome === "failed") metadata.waitRole = choice.roles[effective(next)].revision;
+            }
+          }
+        }
         if (under) return ctx.rpc(focus).follow({ sessionID, under, ...(title !== undefined && { title }), metadata });
         await ctx.session.update({ sessionID, title, metadata });
         return "followed";
       };
       try {
         if (!next) {
-          delete metadata.roleModel;
-          delete metadata.pmSince;
           const moved = current || under ? await write() : "followed";
-          if (current && moved === "followed") await aligned.role(sessionID);
+          if (changed && moved === "followed") await aligned.role(sessionID);
           return moved === "followed" ? "saved" : moved;
         }
         const name = roleName(change, under);
@@ -486,19 +509,9 @@ export default Plugin.define({
           metadata.sessionOrder = sessionOrder;
         if (sessionRoster !== undefined && current?.role === "owner" && next.role === "owner")
           metadata.sessionRoster = sessionRoster;
-        const assigned = { ...session, metadata };
-        const changed = newRole(assigned, current);
-        if (changed) {
-          delete metadata.roleModel;
-          if (next.role === "coordinator" && savedDefault()) metadata.pmSince = Date.now();
-          else delete metadata.pmSince;
-        }
         const moved = await write(proposed);
         if (moved !== "followed") return moved;
-        if (changed) {
-          await aligned.role(sessionID);
-          await applyDefault(ctx, assigned).catch(fail);
-        }
+        if (changed) await aligned.role(sessionID);
         return "saved";
       } catch (error) {
         fail(error);
@@ -536,6 +549,9 @@ export default Plugin.define({
       models: () => models(ctx),
       orchestratorDefault: ({ roots }) => orchestratorDefault(aligned, roots),
       setOrchestratorDefault: (input, context) => setOrchestratorDefault(ctx, aligned, input, context),
+      roleDefaults: ({ roots }) => roleDefaults(aligned, roots),
+      setRoleDefaults: (input, context) => setRoleDefaults(ctx, aligned, input, context),
+      followDefault: (input, context) => followDefault(ctx, store, aligned, input, context),
       setModel: (input, context) => setModel(ctx, store, aligned, input, context),
       context: async ({ roots }) => measure(store, roots),
       accounts: async ({ roots }) => accounts(store, roots),
@@ -896,7 +912,6 @@ export default Plugin.define({
         if (waitAlarm(automation) && (await parking.stop(session, automation.id)))
           throw new Error("Wait alarm cancelled before prompt admission: no matching active wait");
         await aligned.prompt(sessionID);
-        await applyDefault(ctx, session).catch(fail);
       };
       return admitting(messageID) ? admission() : serial(sessionID, admission);
     });
@@ -998,7 +1013,6 @@ export default Plugin.define({
           continue;
         if (event.type === "session.model.selected") {
           const { sessionID } = event.data;
-          void serial(sessionID, async () => modelChanged(ctx, await ctx.session.get({ sessionID }))).catch(fail);
           void restarts.resume(sessionID);
           continue;
         }
@@ -1029,14 +1043,6 @@ export default Plugin.define({
         const { sessionID, item } = event.data;
         if (item.type === "user" && !item.payload.metadata?.automation && !item.payload.metadata?.sessionOrigin)
           void unpark(sessionID, { user: event.data.inboxID });
-        if (item.type !== "synthetic") continue;
-        void serial(sessionID, async () => {
-          const session = await ctx.session.get({ sessionID });
-          const { busy, idle } = session.time;
-          if (session.location.directory !== ctx.location.directory || (busy !== undefined && busy > (idle ?? -1)))
-            return;
-          await applyDefault(ctx, session);
-        }).catch(fail);
       }
     })().catch(fail);
     asks.start();

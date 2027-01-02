@@ -2,7 +2,9 @@ import { Record as Records } from "effect";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Ref } from "../lanes/pick.ts";
-import { type Assignment, defaultModel, kind, onDefault, type Role, roles, scopeNote } from "../sessions/roles.ts";
+import { current as defaults, resolved, settled } from "../sessions/choices.ts";
+import { picks } from "../sessions/picks.ts";
+import { type Assignment, kind, type Role, roles, scopeNote } from "../sessions/roles.ts";
 
 export const dir = path.resolve(import.meta.dirname, "..", "..", "collab");
 
@@ -43,11 +45,17 @@ export function roleEntry(assignment: Assignment, root = dir, current?: Ref) {
   const text = read(path.join(root, label.slice(folder.length)))?.trim();
   if (!text) return;
   const assigned = assignment.role === "contributor" ? `Your role: ${roles[role].label}. ` : "";
-  const target = defaultModel(role);
-  const { label: name, modelID, variant } = target;
-  const status = !current ? "" : onDefault(target, current) ? " In use." : " Current model or effort differs.";
-  const model = `Role default: ${name} (${modelID}, ${variant} effort).${status}`;
-  return { label, text: `${roleHeader}${label}\n${assigned}${scopeNote(assignment)}\n${model}\n\n${text}` };
+  const choice = defaults();
+  const target = choice && resolved(choice, { id: assignment.root, metadata: { sessionRole: assignment } });
+  const source =
+    target?.source === "pin" ? "User pin" : target?.source === "temporary" ? "Temporary choice" : "Role default";
+  const status =
+    !current || !target ? "" : settled(current, target.model) ? " In use." : " Current model or effort differs.";
+  const name = picks.find(({ modelID }) => modelID === target?.model.id)?.label ?? target?.model.providerID;
+  const model = target
+    ? `\n${source}: ${name} (${target.model.id}, ${target.model.variant ?? "default"} effort).${status}`
+    : "";
+  return { label, text: `${roleHeader}${label}\n${assigned}${scopeNote(assignment)}${model}\n\n${text}` };
 }
 
 export function matches(stem: string, modelID: string) {

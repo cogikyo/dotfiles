@@ -3,29 +3,28 @@ import type { RpcCallContext } from "@opencode/plugin/promise/rpc";
 import { Model } from "@opencode/schema/model";
 import { Schema } from "effect";
 import { all, mains, pick } from "../anthropic/pool.ts";
-import { preserve } from "../openai/preference.ts";
+import { keep, preserve } from "../openai/preference.ts";
 import { usageProviders } from "../usage/providers.ts";
 import type { Alignment } from "./align.ts";
 import {
   busy,
-  current,
-  type Default,
-  globalWrite,
+  type Defaults,
+  exact,
   hiddenRoot,
-  identify,
-  managed,
-  move,
-  observe,
   OpenAIPin,
+  picked,
   remember,
   replace,
   resolved,
   saved,
+  stored,
+  temporary,
 } from "./choices.ts";
 import { picks, pool } from "./picks.ts";
 import { waiting } from "./quota.ts";
-import type { api, Apply, Choice } from "./rpc.ts";
-import { tag } from "./tags.ts";
+import { Effective } from "./roles.ts";
+import type { api, Apply, Choice, Follow, SetDefaults } from "./rpc.ts";
+import { identify, move, observe, routing } from "./switches.ts";
 import { serial } from "./writes.ts";
 
 type Listed = {
@@ -71,9 +70,9 @@ function lacks(list: readonly Listed[], ref: Ref) {
 
 export const missing = (list: readonly Listed[], ref: Ref) => lacks(list, ref)?.text;
 
-export async function available(ctx: Plugin.Context, tool: string, text: string) {
+export async function available(ctx: Plugin.Context, tool: string, text: string, location?: { directory: string }) {
   const ref = Model.Ref.parse(text);
-  const why = missing((await ctx.model.list()).data, ref);
+  const why = missing((await ctx.model.list({ location })).data, ref);
   if (why) throw new Error(`${tool}: ${why}`);
   return ref;
 }
@@ -102,12 +101,19 @@ function next({ model, revision: token }: { model: Ref; revision: string }) {
   };
 }
 
-const globalChoice = (choice: Default) => ({
-  ...next(choice),
-  providerID: choice.openai ?? choice.model.providerID,
-});
+async function applied(alignment: Alignment, choice: Defaults) {
+  const forecasts = new Map<string, ReturnType<Alignment["account"]>>();
+  const read = async (role: Effective) => {
+    const target = resolved(choice, role);
+    const { revision, ...model } = next(target);
+    const account = await forecasts.getOrInsertComputed(revision, () => alignment.account(choice, target));
+    return { ...model, providerID: target.openai ?? model.providerID, ...(account && { account }) };
+  };
+  const [owner, coordinator, maintainer, contributor] = await Promise.all(Effective.literals.map(read));
+  return { active: true as const, revision: choice.revision, roles: { owner, coordinator, maintainer, contributor } };
+}
 
-export async function orchestratorDefault(alignment: Alignment, roots: readonly string[]) {
+export async function roleDefaults(alignment: Alignment, roots: readonly string[]) {
   await alignment.ready();
   if (!alignment.supported()) return null;
   let choice = saved();
@@ -118,44 +124,133 @@ export async function orchestratorDefault(alignment: Alignment, roots: readonly 
   }
   if (choice === null) return null;
   if (!choice) return { active: false } as const;
-  const account = await alignment.account(choice);
+  const entries = sessions.map((session) => {
+    const target = resolved(choice, session);
+    return [session.id, { ...next(target), ...(target.source === "pin" && { pinned: true as const }) }] as const;
+  });
+  return { ...(await applied(alignment, choice)), next: Object.fromEntries(entries) };
+}
+
+export async function orchestratorDefault(alignment: Alignment, roots: readonly string[]) {
+  const result = await roleDefaults(alignment, roots);
+  if (!result?.active) return result;
+  const entries = Object.entries(result.next).map(([id, { pinned, ...model }]) => [id, model]);
   return {
     active: true as const,
-    ...globalChoice(choice),
-    ...(account && { account }),
-    next: Object.fromEntries(sessions.map(({ id }) => [id, next(resolved(choice, id))])),
+    revision: result.revision,
+    ...result.roles.contributor,
+    next: Object.fromEntries(entries),
   };
+}
+
+function repeated(before: Defaults, input: typeof SetDefaults.Type) {
+  if (before.previous !== input.expectedRevision) return false;
+  return Effective.literals.every((role) => {
+    const entry = before.roles[role];
+    if (!input.roles.includes(role)) return entry.revision !== input.revision;
+    return (
+      entry.revision === input.revision &&
+      (entry.openai ?? entry.model.providerID) === input.providerID &&
+      entry.model.id === input.modelID &&
+      entry.model.variant === input.variant
+    );
+  });
+}
+
+async function apply(ctx: Plugin.Context, alignment: Alignment, input: typeof SetDefaults.Type, legacy = false) {
+  await alignment.ready();
+  if (!alignment.supported() || (legacy && saved()))
+    return refuse("unsupported", "Use the Dashboard role defaults on this host.");
+  const { providerID, modelID, variant, roles, expectedRevision, revision } = input;
+  const list = (await ctx.model.list({ types: ["chat"] })).data;
+  const before = saved();
+  if (before === null || (legacy && before)) return refuse("unsupported", "The default cannot be set here.");
+  if (before?.revision === revision && repeated(before, input)) return before;
+  if (
+    (before?.revision ?? "") !== expectedRevision ||
+    revision === expectedRevision ||
+    (!before && roles.length !== Effective.literals.length) ||
+    (before && Object.values(before.roles).some((entry) => entry.revision === revision))
+  )
+    return refuse("stale", "Refresh the Dashboard before setting role defaults.");
+  const selected = checkDefault(list, { providerID, id: modelID, ...(variant ? { variant } : {}) });
+  if ("reason" in selected) return selected;
+  if (before?.retired || selected.pin) preserve(ctx.app.channel, before);
+  const choice = replace(before, selected.model, revision, selected.pin, roles);
+  void alignment.sweep();
+  return choice;
+}
+
+export async function setRoleDefaults(
+  ctx: Plugin.Context,
+  alignment: Alignment,
+  input: typeof SetDefaults.Type,
+  context: RpcCallContext<(typeof api)["methods"]["setRoleDefaults"]>,
+) {
+  const choice = await apply(ctx, alignment, input);
+  if ("reason" in choice) return context.error(choice.reason, `sessions: ${choice.text}`, {});
+  return applied(alignment, choice);
 }
 
 export async function setOrchestratorDefault(
   ctx: Plugin.Context,
   alignment: Alignment,
-  { providerID, modelID, variant, expectedRevision, revision: generation }: typeof Apply.Type,
+  input: typeof Apply.Type,
   context: RpcCallContext<(typeof api)["methods"]["setOrchestratorDefault"]>,
 ) {
-  await alignment.ready();
-  if (!alignment.supported())
-    return context.error("unsupported", "sessions: this host cannot switch a session's model", {});
-  const ref = { providerID, id: modelID, ...(variant ? { variant } : {}) };
-  const selected = checkDefault((await ctx.model.list({ types: ["chat"] })).data, ref);
-  if ("reason" in selected) return context.error(selected.reason, `sessions: ${selected.text}`, {});
-  return serial(globalWrite, async () => {
-    const before = saved();
-    if (before === null || expectedRevision !== (before?.revision ?? "") || generation === expectedRevision)
-      return context.error("stale", "sessions: the root default changed", {});
-    if (before?.openai || selected.pin) preserve(ctx.app.channel, before);
-    const choice = replace(before, selected.model, generation, selected.pin);
-    void alignment.sweep();
-    return { active: true as const, ...globalChoice(choice), next: {} };
-  });
+  const choice = await apply(ctx, alignment, { ...input, roles: Effective.literals }, true);
+  if ("reason" in choice) return context.error(choice.reason, `sessions: ${choice.text}`, {});
+  const target = resolved(choice, "contributor");
+  return { active: true as const, ...next(target), providerID: target.openai ?? target.model.providerID, next: {} };
 }
 
 type Source = { caller: string } | { store: string; supported: () => boolean; expectedRevision?: string };
 
-function hidden(source: Source, session: { id: string; title?: string }) {
-  return "caller" in source
-    ? session.id !== source.caller && tag(session.title)?.flags.includes("refusals")
-    : hiddenRoot(source.store, session.id);
+async function inspect(ctx: Plugin.Context, sessionID: string, store?: string) {
+  const session = await ctx.session.get({ sessionID });
+  if (session.parentID) return refuse("child_session", `${sessionID} is a child session; lanes route child models`);
+  if (store && hiddenRoot(store, sessionID)) return refuse("refusals", `${sessionID} is hidden by the refusals flag`);
+  const mode = routing(ctx, session);
+  if (mode === "plain") return { session, mode };
+  const before = saved();
+  if (!before || mode === "excluded") return refuse("stale", `${sessionID} has no available role default`);
+  await observe(ctx, before, session);
+  return { session, mode };
+}
+
+export async function followDefault(
+  ctx: Plugin.Context,
+  store: string,
+  alignment: Alignment,
+  { sessionID, revision, expectedRevision }: typeof Follow.Type,
+  context: RpcCallContext<(typeof api)["methods"]["followDefault"]>,
+) {
+  await alignment.ready();
+  await identify(ctx, sessionID);
+  return serial(sessionID, async () => {
+    const result = await inspect(ctx, sessionID, store);
+    if ("reason" in result) return context.error(result.reason, `sessions: ${result.text}`, { sessionID });
+    const { session } = result;
+    const stale = () => context.error("stale", "sessions: the model choice changed", { sessionID });
+    const choice = saved();
+    if (result.mode === "plain" || !choice || !alignment.supported() || expectedRevision === revision) return stale();
+    const chosen = resolved(choice, session);
+    if (chosen.revision === revision && stored(choice, sessionID).follow?.previous === expectedRevision)
+      return next(chosen);
+    if (chosen.revision !== expectedRevision) return stale();
+    if (chosen.source !== "pin") return context.error("not_pinned", "sessions: this session has no pin", { sessionID });
+    const { role } = chosen;
+    const base = choice.roles[role].revision;
+    if (base === revision) return stale();
+    keep(ctx.app.channel, session, choice);
+    remember(choice, sessionID, {
+      follow: { role, base, revision, previous: expectedRevision, selectedAt: Date.now() },
+    });
+    await alignment.role(sessionID);
+    const latest = saved();
+    const target = latest && resolved(latest, session);
+    return target?.revision === revision ? next(target) : stale();
+  });
 }
 
 export async function select(
@@ -166,32 +261,44 @@ export async function select(
 ) {
   await identify(ctx, sessionID);
   return serial(sessionID, async () => {
-    const session = await ctx.session.get({ sessionID });
-    if (session.parentID) return refuse("child_session", `${sessionID} is a child session; lanes route child models`);
-    if (hidden(source, session)) return refuse("refusals", `${sessionID} is hidden from agents by the refusals flag`);
-    if ("caller" in source && waiting(session))
-      return refuse("stale", "Only Cullyn can switch a session waiting for a usage reset.");
     const list = (await ctx.model.list()).data;
     const selected = await target(list);
     if ("reason" in selected) return selected;
     const { ref, intent = ref } = selected;
     const refusal = lacks(list, ref);
     if (refusal) return refusal;
-    return serial(globalWrite, async () => {
-      const fresh = await ctx.session.get({ sessionID });
-      const choice = managed(ctx, fresh) ? current() : undefined;
-      const chosen = choice && (await observe(ctx, choice, fresh));
-      if ("store" in source) {
-        const revision = chosen?.revision ?? "";
-        const { expectedRevision = source.supported() ? "" : revision } = source;
-        if (expectedRevision !== revision) return refuse("stale", `${sessionID} has a different model choice now`);
-      }
-      if (choice) {
-        remember(choice, sessionID, intent);
-        if (!busy(fresh) && !fresh.revert) await move(ctx, choice, fresh, ref);
-      } else await ctx.session.switchModel({ sessionID, model: ref });
+    const lab = "store" in source;
+    const result = await inspect(ctx, sessionID, lab ? source.store : undefined);
+    if ("reason" in result) return result;
+    const { session } = result;
+    const choice = result.mode === "plain" ? undefined : saved();
+    if (!choice && result.mode !== "plain") return refuse("stale", "The role defaults are unavailable.");
+    const chosen = choice && resolved(choice, session);
+    if (lab) {
+      const revision = chosen?.revision ?? "";
+      const { expectedRevision = source.supported() ? "" : revision } = source;
+      if (expectedRevision !== revision) return refuse("stale", `${sessionID} has a different model choice now`);
+    } else {
+      if (chosen?.source === "pin")
+        return refuse("stale", `Cullyn pinned ${sessionID}. He can change it on Lab or in the terminal.`);
+      if (waiting(session)) return refuse("stale", "Only Cullyn can switch a session waiting for a usage reset.");
+    }
+    if (!choice || !chosen) {
+      await ctx.session.switchModel({ sessionID, model: ref });
       return { session, ref };
-    });
+    }
+    keep(ctx.app.channel, session, choice);
+    const retain = lab && exact(chosen.model, intent);
+    const selection = retain
+      ? { ...picked(intent, chosen.selectedAt), model: chosen.model }
+      : lab
+        ? picked(intent)
+        : temporary(choice, chosen.role, intent);
+    remember(choice, sessionID, { pick: selection });
+    if (resolved(choice, session).revision !== selection.revision)
+      return refuse("stale", "The model choice did not read back");
+    if (!retain && !busy(session) && !session.revert) await move(ctx, choice, session, ref);
+    return { session, ref };
   });
 }
 

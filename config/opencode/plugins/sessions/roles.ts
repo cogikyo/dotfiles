@@ -1,13 +1,9 @@
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import path from "node:path";
 import { Option, Schema } from "effect";
 import { claudeAccounts } from "../anthropic/accounts.ts";
 import { RootID } from "../focus/rpc.ts";
-import type { Ref } from "../lanes/pick.ts";
 import { MAX_CHARS, MAX_WORDS, titleCase, tokens } from "../retitle/case.ts";
 import { pinned } from "../retitle/rpc.ts";
-import { picks, pool } from "./picks.ts";
+import { pool } from "./picks.ts";
 import { split, tag } from "./tags.ts";
 
 const Scope = Schema.String.check(
@@ -91,6 +87,13 @@ export const roles = {
 export type Role = keyof typeof roles;
 export const kind = (assignment: Assignment) => (assignment.role === "contributor" ? assignment.term : assignment.role);
 
+export const Effective = Schema.Literals(["owner", "coordinator", "maintainer", "contributor"]);
+export type Effective = typeof Effective.Type;
+export function effective(assignment?: Assignment | null): Effective {
+  if (!assignment) return "contributor";
+  return maintainer(assignment) ? "maintainer" : assignment.role;
+}
+
 export function standsBy(assignment?: Assignment) {
   const role = assignment && kind(assignment);
   return role === "owner" || role === "coordinator" || role === "ongoing";
@@ -110,42 +113,10 @@ export function casing(plain: string, assignment?: Assignment) {
   return pinned(plain) ? tokens(plain).join(" ") : titleCase(plain);
 }
 
-export type RoleDefault = (typeof picks)[number];
-
-const picksByName = new Map<string, RoleDefault>(picks.map((pick) => [pick.label.toLowerCase(), pick]));
 export const claude: ReadonlySet<string> = new Set(Object.values(claudeAccounts).map((account) => account.id));
-const decodeOverrides = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
-
-function overridesFile() {
-  return path.join(
-    process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"),
-    "opencode",
-    "role-defaults.json",
-  );
-}
-
-export function defaultModel(role: Role): RoleDefault {
-  let raw: string;
-  try {
-    raw = readFileSync(overridesFile(), "utf8");
-  } catch {
-    return picks[0];
-  }
-  const overrides = Option.getOrUndefined(decodeOverrides(raw));
-  const choice = overrides && Object.hasOwn(overrides, role) ? overrides[role] : undefined;
-  return (typeof choice === "string" ? picksByName.get(choice) : undefined) ?? picks[0];
-}
 
 export function provider(id: string) {
   return Object.values(claudeAccounts).some((account) => account.main && account.id === id) ? pool : id;
-}
-
-export function onDefault(target: Role | RoleDefault, model?: Ref) {
-  const { providerID, modelID, variant } = typeof target === "string" ? defaultModel(target) : target;
-  if (!model || model.id !== modelID || model.variant !== variant) return false;
-  return providerID === pool
-    ? model.providerID === pool || claude.has(model.providerID)
-    : model.providerID === providerID;
 }
 
 type Session = {

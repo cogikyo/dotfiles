@@ -7,7 +7,8 @@ import type { Session } from "@opencode/schema/session";
 import { TokenUsage } from "@opencode/schema/token-usage";
 import { Effect, Fiber, Schema } from "effect";
 import { api as collab } from "../collab/rpc.ts";
-import { assign, configured, followsPin, identify, managed } from "../sessions/choices.ts";
+import { namesAccount, saved } from "../sessions/choices.ts";
+import { assign, configured, identify, observe as intent, routing } from "../sessions/switches.ts";
 import { missing } from "../sessions/model.ts";
 import { serving } from "../sessions/served.ts";
 import { admitting, serial } from "../sessions/writes.ts";
@@ -73,7 +74,7 @@ function pinned(child: Info) {
 }
 
 function newRoot(session: Info) {
-  if (session.parentID || session.fork || session.metadata?.pinned === true) return false;
+  if (session.parentID || session.fork) return false;
   return session.time.busy === undefined && session.time.idle === undefined && TokenUsage.total(session.tokens) === 0;
 }
 
@@ -211,13 +212,6 @@ export default Plugin.define({
           ? inactiveError(route.inactive.id)
           : failure(own, "transient");
 
-    const saves = async (own: Account, sessionID: Session.ID) =>
-      own.main ||
-      followsPin(ctx, sessionID).catch((error: unknown) => {
-        log(Effect.logWarning("anthropic: default lookup failed", { sessionID, error: String(error) }));
-        return false;
-      });
-
     const persist = (
       sessionID: Session.ID,
       model: Pick<typeof Model.Ref.Encoded, "id" | "variant">,
@@ -235,9 +229,24 @@ export default Plugin.define({
         },
       );
 
+    const defaults = (session: Info) => {
+      const choice = saved();
+      if (choice === undefined) return;
+      const mode = routing(ctx, session);
+      if (mode === "plain") return;
+      return mode === "collab" ? choice : null;
+    };
+
     const current = async (turn: Turn, from: Account) => {
       const session = await ctx.session.get({ sessionID: turn.sessionID }).catch(() => undefined);
-      if (!session || session.metadata?.pinned === true) return false;
+      if (!session) return false;
+      const choice = defaults(session);
+      if (choice === null) return false;
+      if (choice) {
+        const target = await intent(ctx, choice, session);
+        if (target.source === "pin" || (target.source === "temporary" && namesAccount(target))) return false;
+        if (!from.main && !namesAccount(target)) return false;
+      } else if (!from.main || session.metadata?.pinned === true) return false;
       const { model } = session;
       return (
         !model ||
@@ -298,7 +307,7 @@ export default Plugin.define({
 
     const start = async (sessionID: Session.ID) => {
       const session = await ctx.session.get({ sessionID });
-      if (!newRoot(session) || managed(ctx, session)) return;
+      if (!newRoot(session) || defaults(session) !== undefined || session.metadata?.pinned === true) return;
       const base = await initialModel(session);
       if (!base || !registry.get(base.providerID)?.main) return;
       const history = await ctx.session.context({ sessionID });
@@ -309,7 +318,7 @@ export default Plugin.define({
         ({ id, main }) => main && !missing(listed, { ...base, providerID: id }),
       );
       if (!next || next.id === base.providerID || typeof (await next.credentials.get()) === "string") return;
-      if (managed(ctx, session)) return;
+      if (defaults(session) !== undefined) return;
       await persist(sessionID, base, next.id);
       log(
         Effect.logInfo("anthropic: new session on ranked account", { from: base.providerID, to: next.id, sessionID }),
@@ -551,16 +560,12 @@ export default Plugin.define({
               const { account } = state;
               if (account === own) own.sticky.delete(sessionID);
               else own.sticky.set(sessionID, account.id);
-              if (
-                route.top &&
-                account.main &&
-                account !== own &&
-                event.kind === "primary" &&
-                (await saves(own, sessionID))
-              )
+              if (route.top && account.main && account !== own && event.kind === "primary")
                 await serial(sessionID, async () => {
                   if ((await current(event, own)) && !event.request.signal.aborted)
                     await persist(sessionID, event.model, account.id);
+                }).catch((error: unknown) => {
+                  log(Effect.logWarning("anthropic: default lookup failed", { sessionID, error: String(error) }));
                 });
             }
             event.response = transformResponseStream(observe(state, event, response));

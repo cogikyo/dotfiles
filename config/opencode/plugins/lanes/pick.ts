@@ -6,7 +6,7 @@ import { Schema } from "effect";
 import { survey as codex } from "../openai/pool.ts";
 import { cogikyoFirst, preferred } from "../openai/preference.ts";
 import { missing } from "../sessions/model.ts";
-import { picks, pool } from "../sessions/picks.ts";
+import { fallback as picks, pool } from "../sessions/picks.ts";
 import { inspectProviderCache, type ProviderCacheView } from "../usage/cache.ts";
 import { freeBlock, freeRoutes, readFree } from "../usage/free.ts";
 import { usageProviders, type UsageProviderSpec } from "../usage/providers.ts";

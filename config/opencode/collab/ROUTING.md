@@ -15,7 +15,6 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 
 1. **Opus**, `claude/claude-opus-5-6`
    - **Default:** `high--xhigh`
-   - Keep Owners and PMs here.
    - Best for open, autonomous builds (`build/owner`).
    - Strong at audits and cutting down long drafts.
    - It can overbuild or get stuck in loops on hard problems.
@@ -29,7 +28,6 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - Especially good at sign-in scenes and at problems other models struggle to solve.
    - It's excellent at identifying the proper solution, or what's wrong.
    - Its bounded builds hold up about as well as Opus's and finish sooner.
-   - Maintainers already on Astra can stay there.
    - It digests video best, so give `verify/general` the path to any recording the user shares.
      - For feedback, ask for a timed transcript, what was on screen and his points ready to send, as **Feedback he records** in `COLLAB.md` describes.
 
@@ -66,7 +64,8 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - xAI and Cursor both have it, but use only xAI for now.
 
 8. **Grok 4.7**, `cursor/grok-4.7` or `xai/grok-4.7`
-   - **Default:** `high`. Use it directly only on councils, but discount what it says.
+   - **Default:** `high`. As a child, use it only on councils, but discount what it says.
+     - A top-level session can run on it when the user makes it a role's default or picks it.
      - On Cursor it can repeat one tool call without end, so stop a seat that keeps compacting.
    - For X search, web scouts and verifiers call `x` instead of running on Grok.
      - When xAI is capped, tell web scouts to skip `x`.
@@ -460,7 +459,7 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
 - This applies to launches, idle resumes, and confirmed limits before a step emits text or tools.
   - If it stops, check the lane's work before continuing only what remains.
   - Never replay a partial step, duplicate a writer, or park a child.
-- New sessions and lanes prefer eligible overclocked accounts, then the account furthest behind weekly pace.
+- Automatic account selection for new sessions and lanes prefers eligible overclocked accounts, then the one furthest behind weekly pace.
   - Changes in pace never move an existing session.
 - Claude Trend takes no new lanes at 90% of its 5-hour window.
 - OpenAI Trend takes no new requests at 99% in any window.
@@ -469,21 +468,24 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
 
 ### Session models
 
-An explicit top-level pick, including `model` at launch, wins until the next Dashboard Apply.
-With a Dashboard default, a new session takes PM Opus or `prefer` before that default; role defaults don't run.
-Without one, role defaults (with `prefer` ahead for non-PMs) beat the model preferences above; a configured PM role default replaces Opus.
-After a cap moves the session, the plugin restores its target model once that provider has usage again, unless the user picked the model.
-Child lanes keep their resume rules under Lanes.
+Open top-level Collab sessions outside automation and `REFUSALS` follow the Dashboard default for their role: Owner, Coordinator, Maintainer or Contributor.
+A session with no role follows Contributor's.
 
-For a new PM, pass its `role` to `session_create` and leave out `model`. The plugin starts it on Opus `xhigh`.
-For a new Contributor with routine work, pass `prefer: "<account>/claude-opus-5-6#high"`, using an account from `tools.opencode.models`, not the `claude/` lane alias.
-Set `model` only for a pick the user made or one this job needs.
-When a session becomes a PM, the plugin moves it to Opus unless an explicit pick applies.
+- **The user's pin** lasts through every default and role change until he clears it on Lab.
+  - He pins by picking on Lab or changing the model or effort in the terminal.
+  - Reselecting the current one in the terminal does nothing. Agents can't switch a pinned session.
+- **An agent's pick** through `model` at launch or `session_model` is temporary, even when the user asked.
+  - It ends when he next sets that role's default or the session changes roles.
+- **A cap** can move a session to another model. The plugin moves it back once there's usage again.
+
+Pass `role` in `session_create` so the first prompt runs on the right default.
+Leave out `model` unless the user made a pick or the job needs one, and say which in the first message.
+Child lanes keep their resume rules under Lanes.
 
 - **Effort:** leave it alone when the user picked it.
   - Lower unpinned effort only for a sustained mail-only stretch.
   - Restore it when substantive work arrives, and mention either change.
   - Suggest lower effort when usage is tight, without describing the quota.
 - **Models:** suggest another model through `questions` when you keep missing or the user is frustrated.
-  - Keep Owners and PMs on Opus. Otherwise suggest Opus for Astra, and Neon or Astra for Opus.
+  - Suggest Opus for Astra, and Neon or Astra for Opus.
   - Never switch away from your default on your own.

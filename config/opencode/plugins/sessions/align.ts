@@ -11,29 +11,23 @@ import { card, preference, preferred } from "../openai/preference.ts";
 import { usageProviders } from "../usage/providers.ts";
 import {
   busy,
-  candidates,
   current,
-  decodeModel,
-  type Default,
-  folder,
-  globalWrite,
-  identify,
-  managed,
-  move,
-  observe,
+  type Defaults,
   namesAccount,
   OpenAIPin,
   resolved,
-  roster,
   saved,
   settled,
+  stored,
+  type Target,
 } from "./choices.ts";
 import { enter, leave, listening, load, loaded, type Location, place, stalled } from "./locations.ts";
 import { checkDefault } from "./model.ts";
 import { astra, pool } from "./picks.ts";
 import { blocked, cooling } from "./quota.ts";
 import { terminal } from "./recovery.ts";
-import { claude } from "./roles.ts";
+import { claude, type Effective } from "./roles.ts";
+import { candidates, identify, managed, move, observe, roster } from "./switches.ts";
 import { serial } from "./writes.ts";
 
 const grace = 5_000;
@@ -106,18 +100,16 @@ function missed(store: string) {
   return opened(store, (db) => !!db.query(unheard).get(running, state.proved, Date.now() - grace));
 }
 
-const roots = `SELECT id, model FROM session_v2
+const roots = `SELECT id FROM session_v2
   WHERE parent_id IS NULL AND time_archived IS NULL AND json_type(metadata, '$.closed') IS NULL ORDER BY time_updated`;
 
-type Root = { id: string; model: string | null };
+type Root = { id: string };
 
 type Models = Parameters<typeof candidate>[0];
 
-type Wanted = { model: Ref; selectedAt: number };
 type Waiting = {
-  group: string;
   location: Location;
-  pick?: Wanted;
+  target: Target;
   on?: Ref;
   returning?: string;
 };
@@ -126,7 +118,7 @@ function room(models: Models, returning?: string) {
   const unavailable = returning ? [...claude].filter((id) => id !== returning && !ready(id)) : [];
   const listed = unavailable.length ? models.filter(({ providerID }) => !unavailable.includes(providerID)) : models;
   const probes = new Map<string, ReturnType<typeof candidate>>();
-  return async ({ model, selectedAt }: Wanted, providerID = model.providerID) => {
+  return async ({ model, selectedAt }: Target, providerID = model.providerID) => {
     const { id, variant } = model;
     const { open, serving, roomAt } = await probes.getOrInsertComputed(format({ providerID, id, variant }), () =>
       candidate(listed, { providerID, modelID: id, variant }, "root"),
@@ -135,9 +127,9 @@ function room(models: Models, returning?: string) {
   };
 }
 
-async function placed(check: ReturnType<typeof room>, choice: Default, on?: Ref) {
+async function placed(check: ReturnType<typeof room>, choice: Target, on?: Ref) {
   const open = await check(choice);
-  if (open || !namesAccount(choice)) return open;
+  if (open || choice.source !== "default" || !namesAccount(choice)) return open;
   const kept =
     on && on.providerID !== claudeAccounts.trend.id && claude.has(on.providerID)
       ? await check(choice, on.providerID)
@@ -145,9 +137,9 @@ async function placed(check: ReturnType<typeof room>, choice: Default, on?: Ref)
   return kept ?? check(choice, pool);
 }
 
-export async function starting(models: Models) {
+export async function starting(models: Models, role: Effective = "contributor") {
   const choice = current();
-  const open = choice && (await placed(room(models), choice));
+  const open = choice && (await placed(room(models), resolved(choice, role)));
   return open && Model.Ref.parse(format(open.ref));
 }
 
@@ -164,7 +156,7 @@ export async function placement(from: Location, session: { id: string; location:
 type Log = (effect: Effect.Effect<void>) => void;
 let verified = false;
 
-async function account(ctx: Plugin.Context, choice: Default, log: Log) {
+async function account(ctx: Plugin.Context, defaults: Defaults, choice: Target, log: Log) {
   const { data } = await ctx.model.list({ types: ["chat"] });
   if (!verified) {
     const { id, variant } =
@@ -181,7 +173,7 @@ async function account(ctx: Plugin.Context, choice: Default, log: Log) {
   if (!open) return;
   if (open.serving === usageProviders.openai.id) {
     const list = await survey();
-    const first = preference(choice);
+    const first = preference(defaults, choice);
     if (!first) return leader(list)?.id;
     const id = card(first);
     const login = list.find((item) => item.id === id);
@@ -189,7 +181,9 @@ async function account(ctx: Plugin.Context, choice: Default, log: Log) {
     const predicted = preferred(list, id);
     return predicted?.tightest && predicted.id;
   }
-  return claude.has(open.serving) || open.serving === usageProviders.agy.id ? open.serving : undefined;
+  return claude.has(open.serving) || open.serving === usageProviders.agy.id || open.serving === usageProviders.xai.id
+    ? open.serving
+    : undefined;
 }
 
 async function align(ctx: Plugin.Context, sessionID: string, ending = false) {
@@ -200,17 +194,18 @@ async function align(ctx: Plugin.Context, sessionID: string, ending = false) {
     const session = await ctx.session.get({ sessionID });
     if (!managed(ctx, session)) return;
     const target = await observe(ctx, choice, session);
-    if (blocked(ctx, session, target.selectedAt)) return;
-    if (session.revert || (!ending && busy(session)) || current()?.revision !== choice.revision) return;
+    if (blocked(ctx, session, target)) return;
+    if (session.revert || (!ending && busy(session))) return;
+    if (current()?.roles[target.role].revision !== choice.roles[target.role].revision) return;
     return { ...session, target };
   };
   const before = await read();
   if (!before) return;
   const { model, target, fork, time } = before;
   const { revision } = target;
-  const follows = target === choice;
+  const follows = target.source === "default";
   const placing = follows && !fork && time.busy === undefined && time.idle === undefined;
-  const exact = follows && namesAccount(choice);
+  const exact = follows && namesAccount(target);
   if (model && settled(model, target.model) && !placing && !exact) return;
   const { data } = await ctx.model.list({ types: ["chat"] });
   const returning =
@@ -223,27 +218,25 @@ async function align(ctx: Plugin.Context, sessionID: string, ending = false) {
   const from = returning ? model.providerID : undefined;
   const on = placing ? undefined : model;
   const check = room(data, from);
-  const open = follows ? await placed(check, choice, on) : await check(target);
+  const open = await placed(check, target, on);
   if (!open) {
     capacity.set(sessionID, {
-      group: folder(choice),
       location: ctx.location,
-      pick: follows ? undefined : target,
+      target,
       on,
       returning: from,
     });
     return;
   }
   if (returning && open.serving === claudeAccounts.trend.id && target.model.providerID !== open.serving) return;
-  await serial(globalWrite, async () => {
-    const now = await read();
-    if (now?.target.revision !== revision || (now.model && settled(now.model, open.ref))) return;
-    await move(ctx, choice, now, open.ref);
-    const after = await ctx.session.get({ sessionID });
-    if (resolved(choice, sessionID).revision !== revision) return;
-    if (after.model && settled(after.model, open.ref)) prove(Date.now());
-    else state.failed = true;
-  });
+  const now = await read();
+  if (now?.target.revision !== revision || (now.model && settled(now.model, open.ref))) return;
+  await move(ctx, choice, now, open.ref);
+  const after = await ctx.session.get({ sessionID });
+  const latest = current();
+  if (!latest || resolved(latest, after).revision !== revision) return;
+  if (after.model && settled(after.model, open.ref)) prove(Date.now());
+  else state.failed = true;
 }
 
 export function alignment(ctx: Plugin.Context, store: string, fail: (error: unknown) => void, log: Log) {
@@ -268,11 +261,14 @@ export function alignment(ctx: Plugin.Context, store: string, fail: (error: unkn
     once(key, async () => {
       const choice = current();
       if (!choice) return;
-      const behind = opened(store, (db) => db.query<Root, []>(roots).all()).filter(
-        ({ id, model }) => !model || !settled(decodeModel(model), resolved(choice, id).model),
-      );
-      const ids = behind.map(({ id }) => id);
-      const due = await roster(store, ids);
+      const ids = opened(store, (db) => db.query<Root, []>(roots).all()).map(({ id }) => id);
+      const due = (await roster(store, ids)).filter((root) => {
+        const local = stored(choice, root.id);
+        if (local.moving || (root.latest ?? -1) > local.seen || !root.model) return true;
+        const target = resolved(choice, root, local);
+        if (capacity.get(root.id)?.target?.revision !== target.revision) capacity.delete(root.id);
+        return !settled(root.model, target.model);
+      });
       const away = new Map(due.filter((root) => !loaded(root) && !stalled(root)).map((root) => [place(root), root]));
       await Promise.all([...away.values()].map((root) => load(ctx, root).catch(fail)));
       for (const root of due) if (loaded(root)) await queue(root.id);
@@ -288,17 +284,20 @@ export function alignment(ctx: Plugin.Context, store: string, fail: (error: unkn
 
   const retry = async () => {
     if (!capacity.size) return;
-    const choice = current();
-    if (!choice) return;
-    for (const [id, wait] of capacity) if (folder(choice) !== wait.group) capacity.delete(id);
+    if (!current()) return;
     const sites = Map.groupBy(capacity, ([, wait]) => loaded(wait.location) ?? ctx);
     const probe = async (here: Plugin.Context, waits: [string, Waiting][]) => {
       const { data } = await here.model.list({ types: ["chat"] });
       const checks = new Map<string | undefined, ReturnType<typeof room>>();
       await Promise.all(
         waits.map(async ([id, wait]) => {
+          if (!wait.target) {
+            capacity.delete(id);
+            void queue(id);
+            return;
+          }
           const check = checks.getOrInsertComputed(wait.returning, () => room(data, wait.returning));
-          const open = wait.pick ? await check(wait.pick) : await placed(check, choice, wait.on);
+          const open = await placed(check, wait.target, wait.on);
           if (closed || !open || capacity.get(id) !== wait) return;
           capacity.delete(id);
           void queue(id);
@@ -316,8 +315,8 @@ export function alignment(ctx: Plugin.Context, store: string, fail: (error: unkn
     },
     ready: () => load(ctx, ctx.location),
     managed: (ids: readonly string[]) => candidates(ctx, store, ids, fail),
-    account: (choice: Default) =>
-      Promise.race([account(ctx, choice, log), Bun.sleep(brief).then(() => undefined)]).catch(() => undefined),
+    account: (choice: Defaults, target: Target) =>
+      Promise.race([account(ctx, choice, target, log), Bun.sleep(brief).then(() => undefined)]).catch(() => undefined),
     supported: () => {
       const unreadable = saved() === null;
       if (state.unreadable && !unreadable) void sweep();

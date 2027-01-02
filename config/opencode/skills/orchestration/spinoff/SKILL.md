@@ -34,7 +34,9 @@ Without `requested: true`, the new session only reads and plans until he starts 
 - **Directory:** pick the target directory and check its `git status`.
   - When both sessions would edit the same checkout, propose a separate worktree or a read-only start.
 - **Title:** use a concise Title Case title, never all caps unless the user asked to pin it.
-- **Model:** omit `model` for the saved default, or this session's model if none is saved, unless the user asked for another.
+- **Model:** omit `model` so the session follows its role's default, unless the user asked for another or the job needs one.
+  - An agent's pick is temporary even when the user asked for it.
+  - To pin, he picks on Lab or changes the model or effort in the terminal.
 - **Turn:** pass `prompt` to start read-only by default: scout, load `recommended`, then propose a workflow.
   - Grant execution only with `requested: true`, for work Cullyn pre-approved or the small job above.
     All plan rules, holds and approvals still apply.
@@ -67,8 +69,8 @@ Don't withhold the offer just because follow-up is possible.
 ## Create and clean up
 
 1. Call `tools.opencode.session_create` inside `execute`; never use `opencode api`.
-2. Give it a role with `session_role`, so it loads the right role file.
+   - Pass `role` at creation so the first prompt uses its default and loads the right role file.
    - Most are `contributor` with `term: "task"`.
-3. Remove the concern from this session's scope and workflow.
+2. Remove the concern from this session's scope and workflow.
    - Drop it from the standing file too, keeping only a pointer when this session waits on it.
-4. Tell the user the session ID, title, directory, whether a turn started, and what stayed here versus what moved.
+3. Tell the user the session ID, title, directory, whether a turn started, and what stayed here versus what moved.

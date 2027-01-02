@@ -6,9 +6,10 @@ import { Effect } from "effect";
 import { format, pick, policy, restrict, type Ref } from "../lanes/pick.ts";
 import { writeProviderCache } from "../usage/cache.ts";
 import { alignment } from "./align.ts";
-import { assign, observe, replace, resolved } from "./choices.ts";
+import { replace, resolved } from "./choices.ts";
 import { recovery } from "./recovery.ts";
-import { picks } from "./picks.ts";
+import { fallback as picks } from "./picks.ts";
+import { assign, observe } from "./switches.ts";
 import { timers } from "./wait.ts";
 import { serial } from "./writes.ts";
 
@@ -171,7 +172,7 @@ async function harness(agent = "build/general", laneFallback: unknown = allowed)
     parentID: agent === "collab" ? undefined : "parent",
     model: fable as Ref,
     metadata: { laneFallback, pinned: false },
-    time: { busy: 1 },
+    time: { created: 1, busy: 1 },
   };
   const hooks: Record<string, (event: unknown) => Promise<void>> = {};
   const switched: Ref[] = [];
@@ -271,8 +272,8 @@ test("a limit-card switch keeps the default if the next session read fails", asy
   const failure = await assign(host as never, session.id, astra).catch((error: unknown) => String(error));
   expect(failure).toBe("Error: read failed");
   expect(switched).toEqual([astra]);
-  expect(await observe(host as never, choice, session as never)).toBe(choice);
-  expect(resolved(choice, session.id)).toBe(choice);
+  expect(await observe(host as never, choice, session as never)).toMatchObject({ source: "default", model: neon });
+  expect(resolved(choice, session)).toMatchObject({ source: "default", model: neon });
 });
 
 test("an idle root returns to its default when capacity opens without another prompt", async () => {
@@ -293,7 +294,9 @@ test("an idle root returns to its default when capacity opens without another pr
     });
     vi.advanceTimersByTime(5_000);
     await moved.promise;
-    await serial(session.id, async () => expect(resolved(choice, session.id)).toBe(choice));
+    await serial(session.id, async () =>
+      expect(resolved(choice, session)).toMatchObject({ source: "default", model: neon }),
+    );
     expect(switched).toEqual([neon]);
   } finally {
     aligned.close();

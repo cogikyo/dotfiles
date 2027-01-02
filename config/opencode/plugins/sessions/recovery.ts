@@ -10,16 +10,16 @@ import { interrupted } from "../openai/pool.ts";
 import { mint } from "../question/ledger.ts";
 import { api as questions } from "../question/rpc.ts";
 import { Time } from "../usage/rpc.ts";
-import { assign, busy, current as saved, explicit, resolved, settled } from "./choices.ts";
-import { recordRecovery } from "./defaults.ts";
+import { busy, current as saved, resolved, settled } from "./choices.ts";
 import { validReason, waitInput } from "./park.ts";
-import { picks, pool } from "./picks.ts";
+import { fallback as alternativesQueue, picks, pool } from "./picks.ts";
 import { content } from "./query.ts";
 import { closedUntil, completed, cooling, exhausted, key, switchTo, waiting } from "./quota.ts";
 import { watch } from "./refill.ts";
-import { active, defaultModel, kind, leads } from "./roles.ts";
+import { leads } from "./roles.ts";
 import { limit } from "./rpc.ts";
 import { tag } from "./tags.ts";
+import { assign } from "./switches.ts";
 import { pending, type releases } from "./unpark.ts";
 import { Changed, resumable, type timers } from "./wait.ts";
 import { serial } from "./writes.ts";
@@ -216,10 +216,7 @@ async function offer(session: Session, step: Ref, models: Models, reset?: number
     return {};
   }
   const choice = saved();
-  const role = active(session);
-  const preferred = choice
-    ? resolved(choice, session.id, explicit(session)).model.id
-    : role && defaultModel(kind(role)).modelID;
+  const preferred = choice && resolved(choice, session).model.id;
   const first = preferred ? open.indexOf(preferred) : -1;
   if (first > 0) open.unshift(...open.splice(first, 1));
   return { offer: { id: mint(), model: label(step, models), open } };
@@ -406,7 +403,7 @@ export function continuations(
       }
       if (!input.offer) return;
       const { choice } = await ctx.rpc(questions).quota({ sessionID, id: input.offer.id });
-      const pick = picks.find(({ label }) => switchTo(label) === choice);
+      const pick = alternativesQueue.find(({ label }) => switchTo(label) === choice);
       if (!pick) return;
       const data = await models();
       const { open, roomAt } = await candidate(data, pick, "root");
@@ -414,8 +411,6 @@ export function continuations(
       const before = await ctx.session.get({ sessionID });
       if (!interruptedAt(before) || (before.model && key(before.model) !== key(failed))) return;
       await assign(ctx, sessionID, open);
-      const after = await ctx.session.get({ sessionID });
-      if (after.model && settled(after.model, open) && interruptedAt(after)) await recordRecovery(ctx, after, open);
     }).catch((error: unknown) => (unavailable(error) ? recheck(sessionID, Date.now() + 1000) : fail(error)));
 
   const adopt = async () => {

@@ -55,7 +55,7 @@ Before sending, the hook skips accounts with a fresh cached cap or a live cap ma
 A usage-cap 429 marks the account capped in server memory until reset.
 On a cap, missing login or transient refresh failure, the hook tries the remaining open accounts.
 Only a user's **workflow account pin** (`workflowAccount`) locks a child to one account.
-A root model pin (`metadata.pinned`) prevents saving a switch but still allows another account to serve the request.
+A [root model pin](../README.md#default-model) prevents saving a switch but still allows another account to serve the request.
 
 `pool.ts` shares these marks and the weekly pace ranking with [lanes](../README.md#lanes).
 Cached usage counts toward caps only while fresh.

@@ -4,9 +4,9 @@ import type { Plugin } from "@opencode/plugin";
 import { pooled, type Ref } from "../lanes/pick.ts";
 import { located, opened } from "../mail/store.ts";
 import { QuestionID, type Ask } from "../question/rpc.ts";
-import { storage } from "./choices.ts";
+import { storage, type Target } from "./choices.ts";
 import { parked } from "./park.ts";
-import { picks } from "./picks.ts";
+import { fallback } from "./picks.ts";
 import { limit } from "./rpc.ts";
 
 const Cooldown = Schema.Struct({ at: Schema.Finite, until: Schema.Finite });
@@ -53,9 +53,10 @@ export const cooling = (model: Ref, chosenAt = 0, roomAt?: number) =>
   closedUntil(model, chosenAt, roomAt) !== undefined;
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
-export function blocked(ctx: Plugin.Context, session: Session, selectedAt = 0) {
+export function blocked(ctx: Plugin.Context, session: Session, target: Target) {
   const wait = waiting(session);
-  if (selectedAt > (session.time.busy ?? wait?.park.at ?? Infinity)) return false;
+  const assigned = target.source === "default" && session.metadata?.waitRole === target.revision;
+  if (!assigned && target.selectedAt > (session.time.busy ?? wait?.park.at ?? Infinity)) return false;
   if (wait) return true;
   if (session.outcome !== "failed") return false;
   const idle = opened(located(ctx.app.channel), (db) =>
@@ -94,7 +95,7 @@ export const switchTo = (label: string) => `Switch to ${label}`;
 
 export function question({ offer, reset }: Restart): Ask | undefined {
   if (!offer) return;
-  const options = offer.open.flatMap((id) => picks.filter(({ modelID }) => modelID === id));
+  const options = offer.open.flatMap((id) => fallback.filter(({ modelID }) => modelID === id));
   const date = reset === undefined ? undefined : new Date(reset);
   const day =
     date && date.toDateString() !== new Date().toDateString()
