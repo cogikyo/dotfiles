@@ -50,7 +50,8 @@ When a task uses more than one linked checkout, track all of them so delivery ac
 2. Confirm the existing branch, or the new branch name and explicit starting ref; do not assume the current HEAD is the intended base.
 3. Check that the branch is not already attached and the destination is unused, and verify the parent directory before creating any missing directories.
 4. Use `cleanup` to create or attach branches in repos covered by **Local cleanup** in `COLLAB.md`.
-   Guard allows `git worktree add --detach` for a detached checkout but blocks other raw and native worktree creation there.
+   Guard blocks raw and native worktree creation, including `--detach` and `-d`, in covered repos.
+   Use `cleanup` with a named branch for rehearsals, or `git archive` when only files are needed.
 
 Pass the absolute main `repo`, local `branch`, full `base` commit ID and absolute `checkout` path.
 Use `action: "create"` for a new branch, omitting `checkout` for a branch alone.

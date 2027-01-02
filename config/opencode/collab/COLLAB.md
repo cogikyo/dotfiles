@@ -425,7 +425,8 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 This covers local copies in personal, non-sensitive repos outside `~/.cache/src`. Elsewhere follow the repo's rules.
 
 - **Record** branches and worktrees through `cleanup`: `create` for a new branch or `attach` for an existing one.
-  Guard allows `git worktree add --detach` for detached checkouts only.
+  Guard blocks raw and native worktree creation, including `--detach` and `-d`, in covered repos.
+  Use a named `cleanup` branch for rehearsals (unmerged ones count as unique work) or `git archive` for files only.
   Protect unfinished, parked and shared work with a handoff or keep working.
 - **Clear both** the worktree and its branch once landed and free.
   Clean patch-equivalent replays count as merged. Publish tries cleanup after a local landing and reports any blocker.

@@ -881,39 +881,13 @@ export function readsGit(args: string[]) {
 }
 
 export const createCopy =
-  'Top-level Collab must use cleanup({ action: "create" }) for a new worktree or cleanup({ action: "attach" }) for an existing branch.';
-
-function detached(sub: string, rest: string[]) {
-  if (sub !== "worktree" || rest[0] !== "add") return false;
-  const { switches } = parts(rest.slice(1), ["-b", "-B", "--reason"]);
-  return (
-    switches.some((flag) => flag === "-d" || flag === "--detach") &&
-    switches.every((flag) =>
-      [
-        "-d",
-        "--detach",
-        "-q",
-        "--quiet",
-        "-f",
-        "--force",
-        "--checkout",
-        "--no-checkout",
-        "--lock",
-        "--reason",
-        "--no-guess-remote",
-        "--relative-paths",
-        "--no-relative-paths",
-      ].includes(flag),
-    )
-  );
-}
+  'Top-level Collab must use cleanup({ action: "create" }) with a named branch for a new worktree or rehearsal, or cleanup({ action: "attach" }) for an existing branch. Use git archive when you only need files from a commit.';
 
 function copyProblem({ args, cwd, head, remote: elsewhere }: Reading) {
   if (!head || elsewhere) return;
   const { at, places } = locate(args, cwd);
   const [sub, ...rest] = args.slice(at);
   const add = sub === "worktree" && rest[0] === "add";
-  if (add && detached(sub, rest)) return;
   let remove = sub === "worktree" && rest[0] === "remove";
   if (sub === "branch") {
     const { switches } = parts(rest, [...filters, "-u", "--set-upstream-to"]);

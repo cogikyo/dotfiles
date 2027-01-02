@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { home } from "./paths.ts";
-import { inspect } from "./policy.ts";
+import { createCopy, inspect } from "./policy.ts";
 import { review } from "./review.ts";
 
 const repo = path.join(home, "dotfiles");
@@ -33,17 +33,31 @@ test("only covered repositories must create worktrees through cleanup", async ()
     for (const agent of ["collab", "build/general", "review/general"]) {
       for (const flag of ["--detach", "-d"]) {
         const { problems } = inspect(`git worktree add ${flag} /tmp/opencode/review HEAD`, agent, repo);
-        if (agent === "collab") expect(problems).toEqual([]);
-        else expect(problems.join(" ")).toContain("children may not run");
+        const message = problems.join(" ");
+        expect(problems, `${agent} ${flag}`).toContain(createCopy);
+        expect(message, `${agent} ${flag}`).toContain('action: "create"');
+        expect(message, `${agent} ${flag}`).toContain("git archive");
+        if (agent !== "collab") expect(message, `${agent} ${flag}`).toContain("children may not run");
       }
       expect(inspect("git worktree remove --force task", agent, repo).problems.join(" ")).toContain("cleanup");
       expect(inspect(add, agent, repo).problems.join(" ")).toContain('action: "create"');
     }
     expect(await native(repo)).toMatchObject({ problem: expect.stringContaining('action: "attach"') });
-    for (const command of ["git worktree list", `echo ${add}`, `git -C ${scratch} worktree add x existing`])
+    for (const command of [
+      "git worktree list",
+      `echo ${add}`,
+      `git -C ${scratch} worktree add x existing`,
+      `git -C ${scratch} worktree add --detach /tmp/opencode/review HEAD`,
+      `git -C ${scratch} worktree add -d /tmp/opencode/review HEAD`,
+    ])
       expect(inspect(command, "collab", repo).problems, command).toEqual([]);
     for (const dir of [leadPier, trend, scratch, path.join(home, ".cache/src/upstream")]) {
-      expect(inspect(add, "collab", dir).problems, dir).toEqual([]);
+      for (const command of [
+        add,
+        "git worktree add --detach /tmp/opencode/review HEAD",
+        "git worktree add -d /tmp/opencode/review HEAD",
+      ])
+        expect(inspect(command, "collab", dir).problems, `${dir}: ${command}`).toEqual([]);
       expect(await native(dir)).toEqual({});
     }
     mkdirSync(`${scratch}/.git/info`, { recursive: true });
@@ -51,6 +65,7 @@ test("only covered repositories must create worktrees through cleanup", async ()
     expect(inspect(add, "collab", scratch).problems.join(" ")).toContain('action: "create"');
     writeFileSync(`${scratch}/AGENTS.md`, "Sensitive repo");
     expect(inspect(add, "collab", scratch).problems).toEqual([]);
+    expect(inspect("git worktree add --detach /tmp/opencode/review HEAD", "collab", scratch).problems).toEqual([]);
     expect(await native(scratch)).toEqual({});
   } finally {
     rmSync(scratch, { recursive: true });

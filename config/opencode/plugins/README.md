@@ -822,7 +822,8 @@ It always rereads recent rows and unfinished calls, and reads the whole session 
 ### Local cleanup
 
 Top-level Collab uses `cleanup` under [Local cleanup](../collab/COLLAB.md#local-cleanup).
-In covered personal repos, Guard blocks Git and native worktree creation except `git worktree add --detach` (`-d`) by top-level Collab.
+In covered personal repos, Guard blocks raw Git and native worktree creation, including `--detach` (`-d`).
+Use `cleanup` with a named branch for rehearsals, or `git archive` for read-only file checks.
 Upstream clones under `~/.cache/src` are outside this policy.
 Use `create` for a new branch with or without a linked checkout, or `attach` for an existing branch.
 **Both actions remove the branch and checkout together on release** unless explicitly kept.
