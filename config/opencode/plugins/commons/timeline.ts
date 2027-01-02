@@ -85,9 +85,10 @@ export function* traces(
   topic: string,
   ids: Iterable<string>,
   range = [-1, Number.MAX_SAFE_INTEGER],
+  order: "ASC" | "DESC" = "ASC",
 ) {
   const query = host.query<Trace, [string, number, number]>(
-    `${handed} AND likely(m.seq>?) AND m.seq<=? ORDER BY m.seq`,
+    `${handed} AND likely(m.seq>?) AND m.seq<=? ORDER BY m.seq ${order}`,
   );
   for (const session of ids) {
     for (const row of query.iterate(session, range[0], range[1])) {
@@ -102,9 +103,12 @@ export function* traces(
 
 export function heard(host: Database, space: Space, topic: Topic) {
   const latest = new Map<string, typeof Heard.Type>();
-  for (const { session, item, form, at, seen } of traces(host, space, topic.name, topic.members.keys())) {
-    if (seen === null || item.join !== topic.members.get(session)) continue;
-    latest.set(session, { form, at, current: topic.major !== undefined && item.note >= topic.major });
+  for (const [id, join] of topic.members) {
+    for (const { item, form, at, seen } of traces(host, space, topic.name, [id], undefined, "DESC")) {
+      if (seen === null || item.join !== join) continue;
+      latest.set(id, { form, at, current: topic.major !== undefined && item.note >= topic.major });
+      break;
+    }
   }
   return latest;
 }

@@ -258,3 +258,51 @@ test("a retained post can cover a person in the base before extensions stop fitt
   expect(restored.versions).toHaveLength(1);
   expect(restored.posts).toHaveLength(2);
 });
+
+test("a named board read shows each member's latest finished notice since joining", async () => {
+  const { life, note } = open();
+  await channel.run(peer, { join: name });
+  await channel.run(peer, { leave: name });
+  await channel.run(peer, { join: name });
+  const rows = inspect(keeper.file, (db) => active(db, space, name, "members"));
+  const [before, join] = rows.filter((row) => row.kind === "join").map((row) => row.seq);
+  let seq = 0;
+  function add(type: string, data: object, id = peer.author) {
+    host
+      .query("INSERT INTO session_message VALUES(?,?,?,?,?,?)")
+      .run(`msg_${++seq}`, id, type, seq, seq, JSON.stringify(data));
+    return seq;
+  }
+  const part = (topic: string, version = {}) => ({ topic, note, post: 0, join, member: 0, ...version });
+  const send = (id: string, form: string, first: object, more: object[] = []) =>
+    add("synthetic", { metadata: { source: "commons", space, session: id, form, ...first, more } }, id);
+  const notice = (form: string, first: object, ...more: object[]) => send(peer.author, form, first, more);
+  const reply = (error?: object, id?: string) => add("assistant", { time: { completed: 1 }, error }, id);
+  const last = async (id = peer.author) => {
+    const [row] = (await board.run(keeper, { name })).rows;
+    if (!("followers" in row)) throw new Error("No followers");
+    return row.followers?.find((row) => row.id === id)?.heard;
+  };
+
+  notice("note", part(name, { note: 0 }));
+  expect(await last()).toBeUndefined();
+  reply();
+  expect(await last()).toEqual({ form: "note", at: 1, current: false });
+  const digest = notice("digest", part("early"), part("late"), part(name));
+  reply();
+  notice("digest", part("early"), part("late"), part("other"), part(name));
+  notice("line", part("early"));
+  notice("line", part(name, { join: before }));
+  reply();
+  const line = notice("line", part(name));
+  reply({ type: "aborted" });
+  expect(await last()).toEqual({ form: "digest", at: digest, current: true });
+  reply();
+  expect(await last()).toEqual({ form: "line", at: line, current: true });
+
+  send(keeper.author, "note", part(name, { join: life }));
+  const latest = send(keeper.author, "line", part(name, { join: life }));
+  reply(undefined, keeper.author);
+  expect(await last(keeper.author)).toEqual({ form: "line", at: latest, current: true });
+  expect(await last()).toEqual({ form: "line", at: line, current: true });
+});
