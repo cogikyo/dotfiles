@@ -6,12 +6,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { clearOfCards, protect } from "../mail/admission.ts";
+import { sweep } from "../mail/backstop.ts";
 import { Consumer, register } from "../mail/consumer.ts";
 import { Receipts } from "../mail/receipts.ts";
 import { attach } from "../mail/store.ts";
 import { assess } from "../mail/verdicts.ts";
+import type { Flow } from "../workflow/state.ts";
 import { picker } from "./decision.ts";
-import { parked, waitName, type Park } from "./park.ts";
+import { parked, proofName, waitName, type Park } from "./park.ts";
 import { propose } from "./roles.ts";
 import plugin from "./server.ts";
 
@@ -58,9 +60,9 @@ function fixture() {
   db.run("INSERT INTO event_sequence VALUES (?, 1)", [root]);
   db.run("CREATE TABLE job (session_id TEXT, status TEXT)");
   db.run("CREATE TABLE kv (key TEXT, value TEXT)");
-  db.run(
-    "CREATE TABLE automation (id TEXT, session_id TEXT, name TEXT, status TEXT, next_due_at INTEGER, action TEXT)",
-  );
+  db.run(`CREATE TABLE automation (id TEXT, session_id TEXT, name TEXT, status TEXT, next_due_at INTEGER, action TEXT,
+    trigger TEXT, state TEXT, run_count INTEGER DEFAULT 0, last_message_id TEXT, last_run_at INTEGER, last_outcome TEXT,
+    failures INTEGER DEFAULT 0, expires_at INTEGER, time_updated INTEGER)`);
   db.run(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, metadata TEXT,
     time_busy INTEGER, time_idle INTEGER, workspace_id TEXT, idle_outcome TEXT, time_suspended INTEGER, time_compacting INTEGER,
     doorbell INTEGER DEFAULT 0, fork_session_id TEXT, time_archived INTEGER, time_created INTEGER DEFAULT 1, revert TEXT, model TEXT)`);
@@ -121,6 +123,7 @@ function fixture() {
   const requests: Request[] = [];
   const errors = { create: false, write: false };
   const hooks = { created: () => {}, listed: () => {} };
+  const plan: { flow?: Flow } = {};
   const automation = {
     async create(request: Request) {
       if (errors.create) throw new Error("Automations disabled");
@@ -132,6 +135,7 @@ function fixture() {
     },
     async delete({ automationID }: { automationID: string }) {
       calls.push(`delete ${automationID}`);
+      db.run("DELETE FROM automation WHERE id = ?", [automationID]);
     },
   };
   const session = {
@@ -164,6 +168,7 @@ function fixture() {
     requests,
     errors,
     hooks,
+    plan,
     state,
     session,
     storage,
@@ -214,7 +219,7 @@ async function load(world: ReturnType<typeof fixture>) {
           world.hooks.listed();
           return { questions };
         },
-        state: async () => ({}),
+        state: async () => world.plan,
         get: async () => undefined,
       }),
       { register: async () => {} },
@@ -765,4 +770,274 @@ test("external close or native archive cancels waits without touching other park
       }
     }
   }
+});
+
+const condition = "The evaluation finished";
+const approval = "Check the evaluation every ten minutes and tell me when it finishes or breaks.";
+const check = { kind: "dependency", on: condition, automation: "aut_check" } as const;
+const steps = `Watch Scores: wait for the evaluation
+Draft · A missed result delays the scores.
+1 self: Read Scores: report the result
+  - ${approval}`;
+
+async function watch(role: "task" | "owner" = "task") {
+  const h = await harness();
+  await h.session.update({ sessionID: root, metadata: { sessionRole: propose(root, role, "Scores") } });
+  h.db.run("UPDATE session_v2 SET time_busy = ? WHERE id = ?", [Date.now(), root]);
+  h.db.run(
+    `INSERT INTO automation (id, session_id, name, status, next_due_at, action, trigger)
+      VALUES ('aut_check', ?, ?, 'active', ?, ?, ?)`,
+    [
+      root,
+      proofName,
+      Date.now() + 600_000,
+      JSON.stringify({ type: "code", code: "return", args: { condition } }),
+      JSON.stringify({ type: "every", every: "10 minutes" }),
+    ],
+  );
+  h.deliver("user", {}, "msg_approval", approval);
+  const basis = { remaining: "Only this check can show the result", source: "msg_approval", quote: approval };
+  const input = { why: "Checking scores every 10 minutes", next: wait.next, resume: true, wake: check, basis };
+  let call = 0;
+  const register = (change: object = {}) => {
+    const messageID = `msg_watch${++call}`;
+    h.append("assistant", { finish: "tool-calls" }, messageID);
+    return Effect.runPromise(Effect.promise(() => h.run({ ...input, ...change }, { messageID })));
+  };
+  const set = (values: Record<string, string | number | null>) => {
+    for (const [column, value] of Object.entries(values))
+      h.db.run(`UPDATE automation SET ${column} = ? WHERE id = 'aut_check'`, [value]);
+  };
+  const from = { id: "aut_check", name: proofName };
+  const land = (automation = from) =>
+    h.deliver("synthetic", { source: "automation", automation }, `msg_${automation.id}_1_send`, "Check finished.");
+  const finish = (state: object) => {
+    const now = Date.now();
+    set({
+      status: "done",
+      next_due_at: null,
+      run_count: 1,
+      last_message_id: "msg_aut_check_1_send",
+      last_run_at: now,
+      last_outcome: "fired",
+      state: JSON.stringify(state),
+      time_updated: now,
+    });
+  };
+  const due = async () =>
+    JSON.parse((await h.run({ kind: "dependency", due: true }, {}, "parked")).content).rows as { because: string }[];
+  return { ...h, basis, register, set, land, finish, due, [Symbol.asyncDispose]: h[Symbol.asyncDispose] };
+}
+
+type Watch = Awaited<ReturnType<typeof watch>>;
+
+function approve(h: Watch) {
+  const item = {
+    type: "tool",
+    id: "call_plan",
+    name: "workflow",
+    state: {
+      status: "completed",
+      input: { propose: steps },
+      metadata: { handoff: "workflow", workflow: { id: "frm_plan" } },
+    },
+  };
+  h.append("assistant", { content: [item] }, "msg_plan");
+  h.deliver("synthetic", { source: "workflow", state: "approved", formID: "frm_plan", callID: "call_plan" });
+  h.plan.flow = {
+    rev: 1,
+    approval: "frm_plan",
+    source: steps,
+    status: "active",
+    marks: {},
+    ticks: {},
+    rounds: {},
+    links: {},
+  };
+  return { ...h.basis, source: "msg_plan#0", step: 1 };
+}
+
+function answer(h: Watch) {
+  const source = "qst_approval1";
+  const metadata = { source: "question", id: source, state: "answered", by: "user", via: "tui" };
+  h.deliver("synthetic", metadata, undefined, `Cullyn answered.\nChoice: ${approval}`);
+  return { ...h.basis, source };
+}
+
+test.each([
+  ["message", "task", (h: Watch) => h.basis],
+  ["card answer", "task", answer],
+  ["running workflow", "task", approve],
+  ["message", "owner", (h: Watch) => h.basis],
+] as const)("an approved check is the only pick needed to park on it: %s, %s", async (_, role, cite) => {
+  await using h = await watch(role);
+  const { content } = await h.register({ basis: cite(h) });
+  expect(h.park()).toMatchObject({ wake: check, resume: true });
+  expect(h.park()?.check).toBeUndefined();
+  expect(content).toContain("Checking scores every 10 minutes");
+  h.set({ run_count: 3, last_run_at: Date.now(), last_outcome: "fired", state: '{"seen":3}' });
+  expect(await h.context()).toContain("Parked: Checking scores every 10 minutes");
+  expect(await h.due()).toEqual([]);
+  expect(h.calls.filter((entry) => !entry.startsWith("write"))).toEqual([]);
+});
+
+test.each<[string, (h: Watch) => object | void, RegExp]>([
+  ["no basis", () => ({ basis: undefined }), /give basis/],
+  ["an Owner without basis", () => ({ basis: undefined }), /give basis/],
+  ["words Cullyn never said", (h) => ({ basis: { ...h.basis, quote: "Watch it forever" } }), /quote where Cullyn/],
+  [
+    "an approval relayed by mail",
+    (h) => {
+      h.deliver("synthetic", { source: "mail" }, "msg_mail", approval);
+      return { basis: { ...h.basis, source: "msg_mail" } };
+    },
+    /Mail and assignments don't count/,
+  ],
+  ["a freeze", () => ({ resume: false }), /require resume:true/],
+  ["a bare condition", () => ({ wake: { kind: "dependency", on: condition } }), /skips review/],
+  ["Cullyn's signal", () => ({ wake: { kind: "dependency", on: condition, human: true } }), /skips review/],
+  ["a proposal", () => ({ ask: true, basis: undefined }), /can't propose a scheduled check/],
+  ["another session", () => ({ sessionID: "ses_peer" }), /skips review/],
+  ["another condition", () => ({ wake: { ...check, on: "Something else" } }), /fresh self-owned/],
+  ["another session's check", (h) => h.set({ session_id: "ses_peer" }), /fresh self-owned/],
+  ["a check that already ran", (h) => h.set({ run_count: 1 }), /fresh self-owned/],
+  ["an ordinary automation", (h) => h.set({ name: "Scores" }), /fresh self-owned/],
+  ["a running job", (h) => void h.db.run("INSERT INTO job VALUES (?, 'running')", [root]), /leave active work/],
+  [
+    "a running child",
+    (h) => void h.db.run("UPDATE session_v2 SET time_busy = 1 WHERE id = 'ses_child'"),
+    /leave active work/,
+  ],
+  ["an open card", (h) => void h.questions.push({ state: "open" }), /open decisions/],
+  ["a dismissed card", (h) => h.deliver("synthetic", { source: "question", state: "dismissed" }), /dismissals intact/],
+  [
+    "other ready steps",
+    (h) => {
+      const basis = approve(h);
+      h.plan.flow = { ...h.plan.flow!, source: `${steps}\n2 self: Write Notes: independent work\n  after: none` };
+      return { basis };
+    },
+    /one remaining ready step/,
+  ],
+])("a check can't skip the menu with %s", async (name, change, error) => {
+  await using h = await watch(name.startsWith("an Owner") ? "owner" : "task");
+  const before = h.calls.length;
+  await rejects(async () => h.register(change(h) ?? {}), error);
+  expect(h.park()).toBeUndefined();
+  expect(h.calls.slice(before)).toEqual([]);
+});
+
+test("waiting mail is read before parking on a check", async () => {
+  await using h = await watch();
+  using mail = mailbox(h);
+  const next = mail.promise();
+  await rejects(h.register(), /Read the pending mail at the next step/);
+  expect(h.park()).toBeUndefined();
+  expect(await mail.step()).toEqual([next.id]);
+  await h.register();
+  expect(h.park()?.wake).toEqual(check);
+});
+
+test.each([
+  ["proof", { proof: "Score 0.9", failure: null }],
+  ["failure", { failure: "The job was killed" }],
+])("a check's verified %s ends the park once", async (kind, state) => {
+  await using h = await watch();
+  await h.register();
+  h.land();
+  const waiting = h.context();
+  while (!globalThis.pendingReceipts!.has(root)) await Bun.sleep(0);
+  expect(h.park()).toBeDefined();
+  h.finish(state);
+  sweep();
+  const notice = await waiting;
+  expect(h.park()).toBeUndefined();
+  expect(await h.context()).toBe(notice);
+  if (kind === "proof") {
+    expect(notice).toContain('Park cleared by check msg_aut_check_1_send reporting "Score 0.9"');
+    expect(notice).toContain("Resume only the approved next step");
+    expect(h.metadata().parkHold).toBeUndefined();
+    return;
+  }
+  expect(notice).toContain('reporting failure "The job was killed"');
+  expect(notice).toContain("don't treat its condition as met");
+  expect(notice).toContain("Bring next back to Cullyn");
+  expect(notice).not.toContain("Resume only");
+  h.set({ status: "active", next_due_at: Date.now() + 600_000, run_count: 0, state: null });
+  await rejects(h.register(), /existing holds/);
+  h.deliver("user", {}, "msg_retry", "Try again.");
+  await h.register();
+  expect(h.park()?.wake).toEqual(check);
+});
+
+test.each<[string, object, string]>([
+  ["no result", {}, "msg_aut_check_1_send"],
+  ["blank proof", { proof: " " }, "msg_aut_check_1_send"],
+  ["both results", { proof: "Score 0.9", failure: "The job was killed" }, "msg_aut_check_1_send"],
+  ["a failure that isn't text", { failure: { code: 1 } }, "msg_aut_check_1_send"],
+  ["another run's receipt", { proof: "Score 0.9" }, "msg_aut_check_7_send"],
+])("a check that stops with %s stays parked for repair", async (_, state, receipt) => {
+  await using h = await watch();
+  await h.register();
+  h.land();
+  h.finish(state);
+  h.set({ last_message_id: receipt });
+  const notice = await h.context();
+  expect(notice).toContain("Stay parked");
+  expect(notice).not.toContain("Park cleared");
+  expect(h.park()?.wake).toEqual(check);
+  expect(h.metadata().parkHold).toBeUndefined();
+  expect((await h.due())[0].because).toStartWith("REPAIR ONLY: Park proof stopped without one verified");
+});
+
+test("a check that prompts without finishing stays parked for repair", async () => {
+  await using h = await watch();
+  await h.register();
+  h.land();
+  h.set({ run_count: 1, last_run_at: Date.now(), last_outcome: "fired", last_message_id: "msg_aut_check_1_send" });
+  expect(await h.context()).toContain("Stay parked");
+  expect(h.park()?.wake).toEqual(check);
+  const alert = "REPAIR ONLY: Park proof sent a prompt without `done: true`";
+  expect((await h.due())[0].because).toStartWith(alert);
+  h.set({ run_count: 2, last_outcome: "failed", failures: 1 });
+  expect((await h.due())[0].because).toStartWith(alert);
+});
+
+test("another automation's result can't end a check's park", async () => {
+  await using h = await watch();
+  await h.register();
+  h.land({ id: "aut_other", name: proofName });
+  expect(await h.context()).toContain("Stay parked");
+  expect(h.park()?.wake).toEqual(check);
+  expect(await h.due()).toEqual([]);
+});
+
+test("Cullyn's message ends the park, deletes the check and leaves a late result stale", async () => {
+  await using h = await watch();
+  await h.register();
+  const item = { type: "user", payload: {} };
+  await h.emit({
+    type: "session.inbox.enqueued",
+    data: { sessionID: root, inboxID: "msg_human", item },
+    location,
+  });
+  expect(h.park()).toBeUndefined();
+  expect(h.calls.filter((entry) => entry.startsWith("delete"))).toEqual(["delete aut_check"]);
+  h.deliver("user", {}, "msg_human", "Stop waiting.");
+  expect(await h.context()).toContain("Park cleared by user input");
+  h.land();
+  expect(await h.context()).toContain("stale");
+  expect(h.park()).toBeUndefined();
+});
+
+test("a failure that lands with Cullyn's message is never reported as proof", async () => {
+  await using h = await watch();
+  await h.register();
+  h.finish({ failure: "The job was killed" });
+  h.land();
+  h.deliver("user", {}, "msg_human", "How is it going?");
+  const notice = await h.context();
+  expect(notice).toContain("Park cleared by user input");
+  expect(notice).not.toContain("reporting");
+  expect(h.metadata().parkHold).toBeUndefined();
 });

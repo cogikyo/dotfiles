@@ -44,6 +44,8 @@ Only these wakes let you omit both `basis` and a card:
   Until that peer replies, repeat the same `condition` word for word to reuse the request without waking it again.
 - **Waiting for a date:** use `time` with the date in `at`.
 - **Waiting on something else:** use `dependency` with the condition in `on` alone.
+  For a scheduled check Cullyn approved, follow **Self-park** instead.
+  It needs `basis`. Mail still arrives but doesn't end that park.
 - **No work left:** use `time` without `at`. The server sets the next check.
 
 Update your standing file before parking and end the turn afterward.
@@ -157,10 +159,14 @@ The quote from a proposal must still be in the running plan. An agent’s later 
   Finish independent work, then end the turn saying what you're waiting for. Mail still reaches you at idle.
 - **time** or **soak:** use the time or duration Cullyn agreed to, 1 minute to 366 days ahead.
   Use the agreed window itself, never a preparation slot or a delay you chose.
+- **dependency:** a scheduled check Cullyn approved is all that's left, and it can tell when the result arrives.
+  Cite his approval of that check, never peer mail. Then follow **Script** under **Observable conditions**.
+  It needs no Park menu pick. Owners and PMs need `basis` here too.
+  Never use it for a child or job that reports back by itself.
 
 Other holds go through **Propose a hold**.
 The server refuses quiet waits during active work or a pending decision, and after a dismissal, decline, Change, Double-check or Continue since Cullyn's last message.
-A session can still self-park (`blocked`, `time`, `soak` or its own `wait`) while the only thing left in its approved Publish set is one deploy it still has to report.
+A session can still self-park (`blocked`, `time`, `soak`, an approved check or its own `wait`) while the only thing left in its approved Publish set is one deploy it still has to report.
 A buy, a local landing, a later item in the set or a handoff still blocks it.
 Waking up approves nothing new.
 If the deploy hasn't run, recheck the state and run it once.
@@ -216,7 +222,8 @@ Skip busy sessions, open questions, permissions, pending decisions and dismissed
 Never send mail to get around a refusal.
 
 The proposal arms nothing. Do not send a peer request, register a script or schedule a wake.
-A script check cannot be proposed. Settle it with `questions` and `approval: true`, then ask Cullyn to pick **Automatic check** from the Park menu.
+A script check cannot be proposed. If Cullyn hasn't approved it, settle it with `questions` and `approval: true`, naming what it checks and how often.
+Once he approves, park on it yourself under **Self-park**. Don't ask him to pick it again from the Park menu.
 Do not substitute a human signal for an automatic check.
 
 Relay the proposed hold as pending. For your own session, end the turn so the form can open.
@@ -267,7 +274,7 @@ Never invent a condition or substitute a timer or manual hold for a dependency.
 | `blocked`    | `{ kind: "blocked", on, condition }` | matched completion from `on`       |
 | `qa`         | `{ kind: "qa", on }`                 | Cullyn is on `on`: desk or phone   |
 | `check`      | `{ kind: "check", command, cwd? }`   | PM runs `command` and it exits 0   |
-| `dependency` | `on` and `automation` or `human`     | proof or Cullyn's explicit signal  |
+| `dependency` | `on` and `automation` or `human`     | check result or Cullyn's signal    |
 | `review`     | `{ kind: "review", on }`             | Cullyn, an Owner or a PM clears it |
 | `work`       | `{ kind: "work" }`                   | Cullyn says he's back on paid work |
 | `personal`   | `{ kind: "personal" }`               | Cullyn says he's on personal time  |
@@ -301,18 +308,31 @@ Use one route and check the returned `park.wake` before reporting success.
   - Send the completion as `info` with `replyTo` set to `wake.request`, `completed: true` and evidence in `body`.
   - Only for a self-park under **Owners and PMs**, send the evidence without `completed` if the park ended and the server refuses completion.
   - Omit `completed` for status, failure or uncertainty. Never acknowledge just to reply.
-- **Script:** only after a fresh Park menu `check` pick, register the authorized check in the session being parked.
-  - The approval card answer alone never authorizes registration.
+- **Script:** register the check in the session being parked, and only once Cullyn has approved it.
+  - Approval is a fresh Park menu `check` pick, or his message, card answer or running workflow that covers this check.
+  - Without a menu pick, pass `basis` under **Self-park**, plus `resume: true` unless you're an Owner or PM.
+  - Keep to the target and timing he approved. Put what it checks and how often in `why`.
   - Use `tools.automation.create` in `execute` with name `Park proof`, a suitable `every` or `cron` trigger and no expiry.
   - Write a read-only `code` action with `args.condition` equal to the exact `on` string.
   - Call authorized tools statically, such as `tools.web.fetch` or `tools.opencode.sessions` with scoped SQL.
   - Use data arguments, never interpolated source. No shell, writes, subagents or permission bypass.
   - Check the actual result, including identity and freshness. Test both positive and negative cases.
-  - On failure, missing evidence or uncertainty, return nothing.
-  - Only on success return `{ done: true, state: { proof }, send: { prompt } }`.
-  - Give short concrete evidence in `proof`; tell the owner to verify the matched park in `prompt`. Neither grants approval.
+  - **Success:** return `{ done: true, state: { proof }, send: { prompt } }` only when the evidence meets the condition.
+  - **Confirmed failure:** return the same shape with `failure` in place of `proof`, only when evidence shows the result failed or the check can no longer work.
+  - **Missing or unclear evidence:** return no `done`, `proof` or `failure`, so the session stays parked. `state` can still carry counts between runs.
+  - Give short concrete evidence as text in `proof` or `failure`, never both.
+  - Never return `send` without `done: true`. The check would stay scheduled and could prompt again.
+  - Say in `prompt` which one happened and tell the owner to verify the matched park. Neither grants approval.
+  - That `prompt` is the only alert. Don't call `mail_notice`, which refuses these checks, or add another alarm.
   - In the same `execute`, pass `{ kind: "dependency", on, automation: created.id }` to `session_park` before the first run.
-  - If registration fails, check the saved park before deleting the unused automation with `tools.automation.delete({ id })`.
+  - If `session_park` refuses, check the saved park before deleting the unused automation with `tools.automation.delete({ id })`.
+    Nothing is watching then. Fix what the refusal names and register a fresh check, or say that no check is running.
+  - When this replaces another alert, keep the old one until the park is saved, then delete it.
+  - If Cullyn writes first, his message ends the park and deletes the check.
+    A result already being sent can still wake you once. Verify it before acting on it.
+    Register a fresh one if the result is still needed and he hasn't changed the plan. His earlier approval still counts.
+  - A confirmed failure ends the park once and leaves a **Session hold**, even with `resume: true`.
+    Tell Cullyn what failed. Never treat the condition as met or start `next`.
   - PM must have the target register its own script; a PM-owned check would wake PM.
 - **Shell only:** use `check` for an already-authorized read-only test through PM's guarded shell path.
   - Derive the command and directory from trusted source and verify that exit 0 proves the condition.
@@ -331,7 +351,7 @@ A `wait` or automatic quota-recovery hold skips this checkpoint.
 
 ## Unpark a hold
 
-Cullyn's own new message (including `/regroup`), a matched completion, a verified script delivery, a due `time` or `soak` alarm or an explicit release clears a deliberate park.
+Cullyn's own new message (including `/regroup`), a matched completion, a script's verified proof or failure, a due `time` or `soak` alarm or an explicit release clears a deliberate park.
 
 While a park remains in force, handle mail without resuming work or starting checkpoint recovery.
 Mail can wake you when it needs action before the park ends or brings something you wait for, but it approves no work and leaves the park in place.
@@ -364,7 +384,7 @@ Otherwise bring `next` to Cullyn under **Asking** in `COLLAB.md`, respecting dis
 
 While any park other than `wait` applies, no workflow step dispatches, even with `resume: true` or after a mail wake.
 After an actual clear, `resume: true` continues its already-approved, unchanged `next`, and a `wait` holds nothing.
-A park with `resume: false` is a session hold, separate from Project Snooze.
+A park with `resume: false`, or one ended by a script's confirmed failure, is a session hold, separate from Project Snooze.
 Mail arrives normally after the clear, but the workflow stays frozen until Cullyn's own next input or until he starts a plan.
 His input includes a message, an answered card and a real Publish approval or change.
 A dismissal, **Not now**, peer prompt or incidental wake is not his input.

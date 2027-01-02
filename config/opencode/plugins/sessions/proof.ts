@@ -36,8 +36,8 @@ export function cutoff(file: string, session: Session): Handoff {
 
 const route = `
   SELECT status, next_due_at AS due, run_count AS runs, last_message_id AS message,
-    last_run_at AS ran, last_outcome AS outcome, json_extract(state, '$.proof') AS proof,
-    time_updated AS updated, failures
+    last_run_at AS ran, last_outcome AS outcome, state -> '$.proof' AS proof,
+    state -> '$.failure' AS failure, time_updated AS updated, failures
   FROM automation
   WHERE id = ?1 AND session_id = ?2 AND name = ?3 AND json_extract(action, '$.type') = 'code'
     AND json_extract(action, '$.args.condition') = ?4 AND expires_at IS NULL
@@ -52,7 +52,8 @@ type Route = {
   outcome: string | null;
   updated: number;
   failures: number;
-  proof: unknown;
+  proof: string | null;
+  failure: string | null;
 };
 
 function lookup(file: string, id: string, wake: Dependency) {
@@ -297,12 +298,22 @@ type Input = { id: string; timer: string | null; completion: string | null };
 
 const failed = (row: Route) => ["failed", "disabled", "skipped", "expired"].includes(row.outcome ?? "");
 
+const value = (json: string | null): unknown => (json === null ? null : JSON.parse(json));
+
+function result(row: Route) {
+  const proof = value(row.proof);
+  const failure = value(row.failure);
+  if (proof !== null && failure !== null) return;
+  const text = proof ?? failure;
+  if (typeof text === "string" && text.trim()) return { text, failed: failure !== null };
+}
+
 function receipt(park: Park, row: Route) {
   if (park.wake.kind !== "dependency" || !park.wake.automation) return;
   if (row.status !== "done" || !row.ran || row.ran < park.at || !["fired", "late"].includes(row.outcome ?? "")) return;
   const message = `msg_${park.wake.automation}_${row.runs}_send`;
-  if (row.message === message && typeof row.proof === "string" && row.proof.trim())
-    return { message, proof: row.proof };
+  const found = row.message === message && result(row);
+  if (found) return { message, ...found };
 }
 
 export function problem(file: string, id: string, park: Park) {
@@ -311,11 +322,12 @@ export function problem(file: string, id: string, park: Park) {
   const row = lookup(file, id, wake);
   if (!row) return "missing or mismatched";
   if (row.status === "paused") return "paused";
+  if (row.status === "active" && row.message) return "sent a prompt without `done: true`, so it can keep prompting";
   if (row.status === "active" && row.due && row.outcome === "failed" && row.failures === 1) return;
   if (failed(row)) return row.outcome;
   if (row.status === "active") return row.due ? undefined : "unscheduled";
-  const result = receipt(park, row);
-  if (!result) return "stopped without verified proof";
+  const found = receipt(park, row);
+  if (!found) return "stopped without one verified proof or failure";
   const inFlight = opened(file, (db) =>
     db
       .query(`SELECT 1 FROM session_v2 s WHERE s.id = ?1 AND (
@@ -323,9 +335,9 @@ export function problem(file: string, id: string, park: Park) {
         AND NOT coalesce(s.idle_outcome IN ('failed', 'interrupted') AND s.time_idle >= i.time_created, 0))
       OR (s.time_suspended IS NOT NULL AND EXISTS (
         SELECT 1 FROM session_message m WHERE m.session_id = s.id AND m.id = ?2)))`)
-      .get(id, result.message),
+      .get(id, found.message),
   );
-  if (!inFlight) return "proof recorded but handoff not received";
+  if (!inFlight) return `${found.failed ? "failure" : "proof"} recorded but handoff not received`;
 }
 
 function answered(file: string, id: string, park: Park, inputs: Input[]) {
@@ -335,18 +347,27 @@ function answered(file: string, id: string, park: Park, inputs: Input[]) {
     const mail = input.completion && read(JSON.parse(input.completion));
     return mail && mail.id === input.id && mail.to === id && proven(box, park, mail);
   });
-  return reply && `completion mail ${reply.id}`;
+  return reply && { source: `completion mail ${reply.id}` };
 }
 
-export function verified(file: string, id: string, park: Park, inputs: Input[]) {
+type Verified = { source: string; failed?: boolean };
+
+export function verified(
+  file: string,
+  id: string,
+  park: Park,
+  inputs: Input[],
+): Verified | typeof settling | undefined {
   const { wake } = park;
   if (wake.kind === "blocked") return answered(file, id, park, inputs);
   if (wake.kind === "dependency") return checked(file, id, park, inputs);
   if (wake.kind === "time" || wake.kind === "soak")
-    return Date.now() >= wake.at && inputs.some((input) => input.timer === wake.timer) ? "time reached" : undefined;
+    return Date.now() >= wake.at && inputs.some((input) => input.timer === wake.timer)
+      ? { source: "time reached" }
+      : undefined;
 }
 
-function checked(file: string, id: string, park: Park, inputs: Input[]) {
+function checked(file: string, id: string, park: Park, inputs: Input[]): Verified | typeof settling | undefined {
   const { wake } = park;
   if (wake.kind !== "dependency" || !wake.automation) return;
   const deliveries = inputs.filter((input) => input.timer === wake.automation);
@@ -365,12 +386,16 @@ function checked(file: string, id: string, park: Park, inputs: Input[]) {
       return;
     return settling;
   }
-  const result = receipt(park, row);
-  if (result && deliveries.some((input) => input.id === result.message))
-    return `check ${result.message} reporting ${JSON.stringify(result.proof.slice(0, 500))}`;
+  const found = receipt(park, row);
+  if (!found || !deliveries.some((input) => input.id === found.message)) return;
+  const report = JSON.stringify(found.text.slice(0, 500));
+  return {
+    source: `check ${found.message} reporting ${found.failed ? `failure ${report}` : report}`,
+    failed: found.failed,
+  };
 }
 
-export function returned(park: Park, source: string) {
+export function returned(park: Park, { source, failed }: Verified) {
   const repeat =
     park.check !== undefined && park.wake.kind === "blocked"
       ? ` If you still need that result from ${park.wake.on}, park with the same \`condition\`, word for word, so an unanswered request isn't sent twice.`
@@ -381,7 +406,10 @@ export function returned(park: Park, source: string) {
       : park.wake.kind !== "wait" && park.checkpoint
         ? ` Load \`recommended\` and follow Park release once for ${park.checkpoint} (parked at ${park.at}), even if the checkpoint is missing.`
         : "";
-  return `Park cleared by ${source}: ${handoff(park)}. Check new input, evidence and standing holds first.${recovery}${repeat} This grants no approval and lifts no release freeze. ${
+  const unmet = failed
+    ? " The check failed, so don't treat its condition as met or this as a success. Tell Cullyn once what failed."
+    : "";
+  return `Park cleared by ${source}: ${handoff(park)}.${unmet} Check new input, evidence and standing holds first.${recovery}${repeat} This grants no approval and lifts no release freeze. ${
     park.resume
       ? "Resume only the approved next step if still applicable."
       : "Bring next back to Cullyn; do not start it without approval. Workflow steps stay held until his input or until he starts a workflow."

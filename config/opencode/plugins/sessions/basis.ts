@@ -20,7 +20,8 @@ export const Basis = Schema.Struct({
       "In the waiting session: Cullyn’s msg_…, answered qst_…, or approved workflow proposal msg_…#index. For blocked also the direct peer mail ID. For wait, a fresh shell status check msg_…#index.",
   }),
   quote: Prose(500).annotate({
-    description: "Exact words showing the prerequisite, agreed timing or job identity and running status. No secrets.",
+    description:
+      "Exact words showing the prerequisite, agreed timing, approved check or job identity and running status. No secrets.",
   }),
 });
 
@@ -170,6 +171,10 @@ export function substantiate(file: string, id: string, check: Prerequisite, flow
     )
   )
     return;
+  if (wake.kind === "dependency")
+    throw new Error(
+      "session_park: quote where Cullyn approved this check in his message, card answer or the running workflow. Mail and assignments don't count. If he hasn't approved it, ask once with `questions` and `approval: true`.",
+    );
   throw new Error(
     wake.kind === "blocked"
       ? "session_park: cite the actual prerequisite in this session’s scope or direct peer mail. Keep working on anything independent."

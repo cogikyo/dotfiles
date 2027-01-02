@@ -3006,7 +3006,7 @@ Parking adds no title tag and leaves the states and flags in `sessions/tags.ts` 
 **Release grants no approval.**
 While parked, handle mail without resuming work. If it shows the condition is met, verify and clear the park first.
 `resume: true` preserves only an already-approved, unchanged next step.
-With `resume: false`, a [session hold](#session-holds) can outlast the park.
+With `resume: false` or after a scheduled check's confirmed failure, a [session hold](#session-holds) can outlast the park.
 
 #### Who can park a session
 
@@ -3036,6 +3036,7 @@ An Owner or PM can also park itself between checks.
 Any open card in its tree, including a question or Run card, blocks self-parking.
 So does a freeze, stop, snooze, goal or staged undo. It can replace only its own earlier self-park.
 Only three wakes need neither a card nor `basis`: `blocked` for a session, `time` with `at` for a real date, or `dependency` with just `on` for another condition.
+A `dependency` with `automation` is an ordinary quiet wait for them too. It needs `basis` and sets no `park.check`. Mail still arrives but doesn't end it.
 With no work left, use `time` without `at`. A freeze (`resume: false`) still needs a Park card.
 Short work `wait`s and handoffs still require `basis`.
 
@@ -3062,9 +3063,11 @@ The caller checks that the citation actually proves the prerequisite, that no la
   If a quiet wait or your own Park offer tells you to read pending mail, read it at the next step and retry the quiet wait with the separate promise as `source`.
 - **Agreed time or soak:** use `time` or `soak` 1 minute to 366 days ahead.
   Cite the actual agreement, never a slot chosen by a peer.
+- **Approved scheduled check:** use `dependency` with `automation` set to the session's own fresh `Park proof` check.
+  Cite where Cullyn approved the check. Peer mail and assignments don't count. No Park menu pick is needed.
 - **Running external job:** only Collab can set its own [work wait](#work-waits).
 
-For scope or timing, `sessions/basis.ts` checks Cullyn's message, his card answer or the original workflow proposal.
+For scope, timing or an approved check, `sessions/basis.ts` checks Cullyn's message, his card answer or the original workflow proposal.
 It excludes the opening prompt of a root started by another session.
 On a card, his answer and the label and description of each selected option count.
 After the ledger drops the card, the server can still match a full one-line answer or choice in its original two-line notice.
@@ -3251,10 +3254,15 @@ After three consecutive alarms the tool refuses another wait. Collab explains an
 - **Dependency:** outside [Owner and PM checks](#owner-and-pm-checks), set `human: true` for Cullyn's signal or register a fresh self-owned `Park proof` code automation.
   - The [park skill](../skills/orchestration/park/SKILL.md#observable-conditions) specifies the authorized check and result contract.
   - Admission checks the owner, condition, recurring schedule and unused active ID in the host `automation` table.
-  - Release requires a matching delivered run, a successful terminal receipt with that message ID, and nonblank `state.proof`.
+  - Release requires a matching delivered run and a finished receipt with that message ID.
+    Exactly one of `state.proof` and `state.failure` must be nonblank text, and the other absent or null.
+  - Proof clears the park under its own `resume`.
+  - A confirmed failure also clears it once, but the notice says the condition wasn't met and a [session hold](#session-holds) stays, even with `resume: true`.
+  - Any other result leaves the session parked and shows up for PM repair.
   - The host can wake the session before committing the receipt.
   - In that case the same context waits outside the session write queue and rechecks on the existing mail sweep, without another prompt.
-  - The script stops with `done: true`. Early release or replacement cancels the matching unfinished check.
+  - The script stops with `done: true`. Early release, including Cullyn's own message, or replacement deletes the matching unfinished check.
+    A result already being sent can still start one turn.
 
 The server matches identities and receipts. Agents verify the substantive evidence before proceeding.
 No plugin runs commands or code from park data.
@@ -3267,8 +3275,10 @@ No plugin runs commands or code from park data.
 - **wait:** never due here; PM skips these.
 - **manual** and **backburner:** never due; PM follows the [park skill](../skills/orchestration/park/SKILL.md#pm) to decide when to bring them back.
 - **dependency:** due only for PM repair when a registered check is unhealthy or stopped without a handoff.
-  - A scheduled check's first counted failure and an in-flight proof do not trigger the alert.
-  - A failed or interrupted delivery still needs repair, even if the proof remains queued.
+  - A scheduled check's first counted failure and an in-flight proof or confirmed failure do not trigger the alert.
+  - A check that stops with no proof or failure, or with both, needs repair.
+  - So does one that sent its prompt but is still scheduled, because it can keep prompting.
+  - A failed or interrupted delivery still needs repair, even if the result remains queued.
   - The alert is not proof. Keep the hold until verified delivery or explicit release.
 - **review:** never due; someone other than Cullyn is checking the work, and Cullyn, an Owner or a PM clears it.
 - **work** and **personal:** never due; PM waits for Cullyn to say he's back on paid work or on personal time, matching any narrower scope in `why`.
@@ -3305,7 +3315,7 @@ Gemini also gets it in system text because `agy` can trim history; the message r
 
 While any park other than `wait` applies, no workflow step dispatches, even with `resume: true` or after a mail wake.
 After an actual clear, `resume: true` continues the already-approved, unchanged `next`, and a `wait` holds nothing.
-A park with `resume: false` is a **session hold**, separate from [Project Snooze](#project-snooze).
+A park with `resume: false`, or one ended by a scheduled check's confirmed failure, is a **session hold**, separate from [Project Snooze](#project-snooze).
 While a hold applies, `subagent` admission and step links refuse `step` launches, and automatic revive stays off.
 The [Ask check](#idle-check) drops only its ready and `you` step nudges; workflow status still shows progress, and real requests still count.
 One-shot children still launch.

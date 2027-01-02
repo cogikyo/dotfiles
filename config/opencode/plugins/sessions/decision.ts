@@ -82,7 +82,7 @@ export function requestedClear(file: string, turn: Turn, target: Root) {
 }
 
 const refusal =
-  "session_park: only an unavoidable peer result, agreed time or running job skips review. Use ask:true for a proposed hold.";
+  "session_park: only this session's own unavoidable peer result, agreed time, approved scheduled check or running job skips review. A check needs its ID in `wake.automation`. Use ask:true for a proposed hold.";
 
 function picked(row: ReturnType<typeof instruction>, wake: Park["wake"]) {
   const text = row?.text;
@@ -92,6 +92,9 @@ function picked(row: ReturnType<typeof instruction>, wake: Park["wake"]) {
   const kind = wake.kind === "qa" ? `qa-${wake.on}` : wake.kind;
   return choice === kind || choice === "custom" || (choice === "check" && wake.kind === "dependency");
 }
+
+export const watching = (wake?: { kind: string; automation?: string; human?: true }) =>
+  wake?.kind === "dependency" && !wake.human && !!wake.automation?.trim();
 
 type Admitting = { target: string; lead: boolean; wake: Awaited<ReturnType<typeof build>>["wake"] };
 
@@ -106,6 +109,7 @@ export function admitted(file: string, turn: Turn, { target, lead, wake }: Admit
   const timed = wake.kind === "time" || wake.kind === "soak";
   if (timed && !ahead(wake.at)) throw new Error("session_park: set a park time 1 minute to 366 days ahead.");
   if (picked(row, wake)) return row?.held ? "hold" : "direct";
+  if (watching(wake)) return { self: turn.messageID };
   if (lead) {
     if (wake.kind === "blocked" || wake.kind === "time" || wake.kind === "dependency")
       return { self: turn.messageID, own: true as const };
@@ -196,9 +200,13 @@ function reviewable(park: Park, lines: string[]) {
 
 export function form(sessionID: string, { form: id, park, version }: typeof Ask.Type, peer?: string) {
   const { wake } = park;
-  if (wake.kind === "dependency" && (!wake.human || wake.automation !== undefined))
+  if (wake.kind === "dependency" && wake.automation !== undefined)
     throw new Error(
-      "session_park: do not register a script before approval. Ask about a peer or a human signal instead.",
+      "session_park: ask:true can't propose a scheduled check. Get it approved once with `questions` and `approval: true`, then register it and park on it with `basis`, plus `resume: true` unless you're an Owner or PM.",
+    );
+  if (wake.kind === "dependency" && !wake.human)
+    throw new Error(
+      "session_park: nothing can confirm that condition yet. Propose a peer or Cullyn's own signal with human:true, or get a scheduled check approved with `questions`.",
     );
   const lines = [
     park.why,

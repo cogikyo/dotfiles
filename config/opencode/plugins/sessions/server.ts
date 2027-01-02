@@ -20,7 +20,7 @@ import { saveCalls, type Refresh } from "./calls.ts";
 import { current as savedDefault, hiddenRoot } from "./choices.ts";
 import { measure } from "./context.ts";
 import { readDashboard } from "./dashboard.ts";
-import { admitted, requestedClear } from "./decision.ts";
+import { admitted, requestedClear, watching } from "./decision.ts";
 import { applyDefault, modelChanged, newRole } from "./defaults.ts";
 import { opener } from "./handoff.ts";
 import { inventory, waits } from "./inventory.ts";
@@ -311,7 +311,7 @@ const ParkInput = Schema.Struct({
   basis: Schema.optional(
     Basis.annotate({
       description:
-        "Required for a quiet wait, self-park or handoff only. An Owner or PM parking itself needs it only for `wait`.",
+        "Required for a quiet wait, self-park or handoff only. An Owner or PM parking itself needs it only for `wait` or a check in `wake.automation`.",
     }),
   ),
   handoff: Schema.optional(
@@ -329,7 +329,7 @@ const ParkInput = Schema.Struct({
   wake: Schema.optional(
     Asked.annotate({
       description:
-        "When it comes back: wait (any result or optional `at` 1–30 minutes ahead, default 30), manual (ready work deferred), time or soak (`at` as ISO string or ms epoch; an Owner or PM with no work left can park itself with `time` and no `at`), usage (`provider` usage ID), blocked (`on` session ID and `condition`; sends the completion request), qa (`on` desk or phone), check (authorized read-only `command`, optional `cwd`; PM verifies), dependency (`on` exact condition and `automation` ID or `human:true` for Cullyn's signal; an Owner or PM parking itself needs only `on`), review (`on` who or what is reviewing, when someone other than Cullyn checks the work; Cullyn, an Owner or a PM clears it), work, personal, or backburner.",
+        "When it comes back: wait (any result or optional `at` 1–30 minutes ahead, default 30), manual (ready work deferred), time or soak (`at` as ISO string or ms epoch; an Owner or PM with no work left can park itself with `time` and no `at`), usage (`provider` usage ID), blocked (`on` session ID and `condition`; sends the completion request), qa (`on` desk or phone), check (authorized read-only `command`, optional `cwd`; PM verifies), dependency (`on` exact condition and the `automation` ID of this session's approved `Park proof` check, or `human:true` for Cullyn's signal; an Owner or PM parking itself needs only `on`), review (`on` who or what is reviewing, when someone other than Cullyn checks the work; Cullyn, an Owner or a PM clears it), work, personal, or backburner.",
     }),
   ),
   resume: flag(
@@ -361,10 +361,11 @@ function validateHandoff(input: typeof ParkInput.Type, caller: string) {
 
 const parkDescription = [
   "Park a top-level session with a reason, the exact next step, and a wake condition, or unpark it with `clear: true`.",
-  "An Owner or PM can park itself with blocked, time or dependency, without `basis` or a card. It can't while a card is open or its project is snoozed, or over a park, freeze or stop from Cullyn. Mail still reaches it as if it were idle, and any new turn ends that park. If nothing wakes it, the server checks it again after 24 hours, then 48, then 96, doubling each time. Use the real trigger when there is one: blocked for a session, time for a date.",
+  "An Owner or PM can park itself with blocked, time or a dependency that has no `automation`, without `basis` or a card. It can't while a card is open or its project is snoozed, or over a park, freeze or stop from Cullyn. Mail still reaches it as if it were idle, and any new turn ends that park. If nothing wakes it, the server checks it again after 24 hours, then 48, then 96, doubling each time. Use the real trigger when there is one: blocked for a session, time for a date.",
   "Making a parked session an Owner or PM ends its park and wakes it once, unless Cullyn stopped it or it has a staged undo.",
   "Load park. Do independent work first. If Cullyn needs to act, ask the real question once at its source, never a Park question instead. Respect holds, open decisions and dismissals.",
-  "For everyone else, and for any handoff, quiet waits require resume:true and basis showing why all remaining work needs one prerequisite. A root may wait on one open peer's exact result (blocked), or a time or soak Cullyn agreed to (1 minute to 366 days ahead). A booking by a peer is not agreement.",
+  "For everyone else, and for any handoff, quiet waits require resume:true and basis showing why all remaining work needs one prerequisite. A root may wait on one open peer's exact result (blocked), a time or soak Cullyn agreed to (1 minute to 366 days ahead), or its own scheduled check that Cullyn approved (dependency with `automation`). A booking by a peer is not agreement.",
+  "Any root, Owners and PMs included, parks on an approved check with `basis` and no second menu pick, only when that check is all it still waits for. Put what it checks and how often in why. The park ends once, on proof or a confirmed failure. A failure never means the condition was met.",
   "A job that reports back needs no park. Only Collab can set its own wait to recheck an external job verified running now. Use 1–30 minutes, never a delay, soak or peer wait. Relay the receipt. Do not add another alarm.",
   "Pass `topic` to join an open topic in the same space and show what the session is waiting for there. Only an applied park joins.",
   "As the assigned Owner, PM or Maintainer, read the direct handoff and sender’s history before accepting its one missing result with handoff. Assignment and status mail alone never qualify.",
@@ -802,7 +803,11 @@ export default Plugin.define({
             const resume = input.resume ?? (lead && sessionID === caller.id ? true : undefined);
             const draft = input.clear
               ? undefined
-              : await build({ ...input, resume }, caller.id, lead ? backoff(store, sessionID) : undefined);
+              : await build(
+                  { ...input, resume },
+                  caller.id,
+                  lead && !watching(input.wake) ? backoff(store, sessionID) : undefined,
+                );
             if (
               draft?.wake.kind === "wait" &&
               (sessionID !== caller.id || context.agent !== "collab" || ("automation" in context && context.automation))

@@ -474,13 +474,12 @@ export function timers(
         user && opened(store, (db) => db.query<{ seq: number }, [string, string]>(position).get(session.id, user));
       rest.parkHandoff = handoff;
       Object.assign(rest, hold(current, session.id, delivered ? delivered.seq - 1 : handoff.seq));
-      if (options.user) rest.waitInput = { id: options.user, notice: returned(current, "user input") };
+      if (options.user) rest.waitInput = { id: options.user, notice: returned(current, { source: "user input" }) };
       else {
         const evidence = options.evidence?.trim();
-        notice = returned(
-          current,
-          evidence ? `explicit unpark with evidence ${JSON.stringify(evidence)}` : "explicit unpark",
-        );
+        notice = returned(current, {
+          source: evidence ? `explicit unpark with evidence ${JSON.stringify(evidence)}` : "explicit unpark",
+        });
         const [input] = read(session.id);
         const reading = options.self && input;
         if (!reading) rest.parkReturn = notice;
@@ -526,17 +525,22 @@ export function timers(
     const fresh = pending.filter(({ id }) => id !== anchor?.id);
     if (park && park.wake.kind !== "wait" && owned(session.id, park)) {
       const human = fresh.filter((input) => input.human).map((input) => input.seq);
-      const proof = human.length ? "user input" : allowed(session) && verified(store, session.id, park, fresh);
-      const source = proof || (ended && "a new turn");
-      if (source === settling) return settling;
-      if (!source) return [latest.timer && stale, reminder(park)].filter(Boolean).join("\n");
-      const notice = returned(park, source);
-      if (!human.length && park.resume) await handBack?.(session.id, park);
+      const proof = human.length
+        ? { source: "user input" }
+        : allowed(session)
+          ? verified(store, session.id, park, fresh)
+          : undefined;
+      if (proof === settling) return settling;
+      const release = proof ?? (ended ? { source: "a new turn" } : undefined);
+      if (!release) return [latest.timer && stale, reminder(park)].filter(Boolean).join("\n");
+      const over = release.failed ? { ...park, resume: false } : park;
+      const notice = returned(over, release);
+      if (!human.length && over.resume) await handBack?.(session.id, park);
       const handoff = cutoff(store, session);
       const seq = human.length ? Math.min(...human) - 1 : handoff.seq;
       await write(session, {
         ...rest,
-        ...hold(park, session.id, seq),
+        ...hold(over, session.id, seq),
         parkHandoff: handoff,
         ...(latest && { waitInput: { id: latest.id, notice } }),
       });
