@@ -5,14 +5,12 @@ import { Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { WAKE } from "../compact/nudge.ts";
 import { above, chain } from "../focus/links.ts";
-import { current as receipts, reader } from "../mail/store.ts";
+import { current as receipts, opened } from "../mail/store.ts";
 import { running } from "../run/state.ts";
 import { humanInput } from "../sessions/hold.ts";
 import { activity, content } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
 import { choice, form, Input } from "./offer.ts";
-
-const opened = reader("done-state");
 
 export function ineligible(session: Session.Info) {
   return (

@@ -1,14 +1,12 @@
 import { DateTime, Option, Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
-import { place, reader } from "../mail/store.ts";
+import { opened, place } from "../mail/store.ts";
 import { humanInput } from "../sessions/hold.ts";
 import { content } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
 import { type Item, type Prompt, sends } from "./item.ts";
 import { candidate, Input } from "./offer.ts";
 import { current, type Entry, offers } from "./pending.ts";
-
-const opened = reader("publish-history");
 
 type Call = {
   readonly type: string;

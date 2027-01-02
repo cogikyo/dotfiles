@@ -2,7 +2,6 @@ import { Database } from "bun:sqlite";
 import { existsSync, realpathSync } from "node:fs";
 import { content } from "../sessions/query.ts";
 import { type Ledger, type Letter, mailable, read, source } from "./mail.ts";
-import { type Site, timed } from "./reads.ts";
 import type { Receipts } from "./receipts.ts";
 
 export { located } from "../sessions/path.ts";
@@ -33,22 +32,14 @@ export function bounded<T>(rows: T[]) {
   return rows;
 }
 
-export function reader(site: Site) {
-  return <T>(file: string, run: (db: Database) => T) => opened(file, run, site);
-}
-
-export function opened<T>(file: string, run: (db: Database) => T, site: Site = "plugin-other") {
-  const query = () => {
-    const db = new Database(file, { readonly: true });
-    try {
-      db.run("PRAGMA busy_timeout = 2000");
-      return run(db);
-    } finally {
-      db.close();
-    }
-  };
-  if (file.endsWith(".commons.db") || file.endsWith("/owners.db")) return query();
-  return timed(file.endsWith(".mail.db") ? "mail-side" : site, query);
+export function opened<T>(file: string, run: (db: Database) => T) {
+  const db = new Database(file, { readonly: true });
+  try {
+    db.run("PRAGMA busy_timeout = 2000");
+    return run(db);
+  } finally {
+    db.close();
+  }
 }
 
 // Query host tables so unanswered asks do not depend on the TUI's loaded history window.
@@ -229,7 +220,7 @@ export function ledger(sessionID: string, file: string): Ledger {
   const box = current(file);
   if (box) return box.ledger(sessionID);
   if (existsSync(mailbox(file))) throw new Error("mail: inbox unavailable");
-  return opened(file, (db) => history(sessionID, db, advance(db, sessionID, unscanned) ?? unscanned), "mail-store");
+  return opened(file, (db) => history(sessionID, db, advance(db, sessionID, unscanned) ?? unscanned));
 }
 
 export const locate = (db: Database, id: string) => db.query<Place, [string]>(placed).get(id) ?? undefined;

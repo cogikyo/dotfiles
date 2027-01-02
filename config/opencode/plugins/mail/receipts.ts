@@ -11,14 +11,12 @@ import { retag, tag } from "../sessions/tags.ts";
 import { classify, Input, matchesInput, Notice, type Route, type Routing } from "./letter.ts";
 import { flat, type Ledger, type Letter, leveled, type Mail, plain, read, source, Status } from "./mail.ts";
 import { checkedQuotes } from "./quotes.ts";
-import { bounded, exists, history, historyLimit, reader } from "./store.ts";
+import { bounded, exists, history, historyLimit, opened } from "./store.ts";
 import { caps, type Load, type Refusal } from "./rpc.ts";
 import { bodyHash, late, observe, reconcile, restore } from "./transcript.ts";
 import { audit, roster, windowed } from "./archive.ts";
 import { rest, starts } from "./timing.ts";
 import { brakes, shelved, woken } from "./verdicts.ts";
-
-const opened = reader("mail-receipts");
 
 const settling = `status IN ('step','waking','queued') OR late=${late.sweep} OR
   (status='delivered' AND unseen=1 AND repeat IS NOT NULL AND repeatID IS NULL)`;

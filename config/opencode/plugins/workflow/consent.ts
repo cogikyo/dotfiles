@@ -12,7 +12,7 @@ import { unavailable } from "../lanes/pick.ts";
 import { digest, goable, yes as grant, type Item } from "../publish/item.ts";
 import { atCall, follows, protect } from "../mail/admission.ts";
 import { beforeOffer } from "../mail/consumer.ts";
-import { reader } from "../mail/store.ts";
+import { opened } from "../mail/store.ts";
 import { barred, frozen, humanInput, humanUser, reply as userReply } from "../sessions/hold.ts";
 import { content } from "../sessions/query.ts";
 import { status as project } from "../sessions/snooze/ledger.ts";
@@ -66,8 +66,6 @@ import { plain, resolve, type Ship, type Vault } from "./ship.ts";
 import { involved, since, utc, type Flow } from "./state.ts";
 import { shorten } from "./summary.ts";
 import { FRESH, heard, spentBy, type Words } from "./yes.ts";
-
-const opened = reader("workflow-consent");
 
 type Withdraw = "settled" | "user" | "replaced" | "gone" | "interrupted";
 

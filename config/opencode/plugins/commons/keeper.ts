@@ -1,14 +1,12 @@
 import { above, chain } from "../focus/links.ts";
 import { nextSweep } from "../mail/backstop.ts";
 import type { Receipts } from "../mail/receipts.ts";
-import { current as mailbox, reader } from "../mail/store.ts";
+import { current as mailbox, opened } from "../mail/store.ts";
 import { active, type Fail, inspect, warn } from "./events.ts";
 import { classify, label, type Space } from "./policy.ts";
 import { current } from "./store.ts";
 import { letters } from "./timeline.ts";
 import { blocked, live, parks, people, type Person, project, type Topic } from "./topics.ts";
-
-const opened = reader("commons-keeper");
 
 type Where = { file: string; space: Space; signal: AbortSignal };
 type Due = { space: Space; topic: string; seq: number };

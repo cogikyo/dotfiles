@@ -1,9 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { Schema } from "effect";
-import { reader } from "../mail/store.ts";
+import { opened } from "../mail/store.ts";
 import { content } from "../sessions/query.ts";
-
-const opened = reader("compact-history");
 
 const Part = Schema.Union([
   Schema.Struct({ ord: Schema.Number, type: Schema.Literal("text"), text: Schema.String }),

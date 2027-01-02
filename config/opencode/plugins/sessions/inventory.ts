@@ -20,7 +20,7 @@ const kin = `
       json_each(json_array(s.parent_id, s.fork_session_id)) up WHERE up.value IS NOT NULL
   ) ${links} WHERE id IN kin`;
 
-export const inventory = (file: string) => opened(file, (db) => screen(db), "sessions-inventory");
+export const inventory = (file: string) => opened(file, (db) => screen(db));
 
 export function screen(db: Database, ids?: Iterable<string>) {
   const sessions = ids

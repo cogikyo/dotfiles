@@ -7,7 +7,7 @@ import { Input as LetterInput, matchesInput, notify } from "../mail/letter.ts";
 import { leveled, mailable, open, read, type Ledger } from "../mail/mail.ts";
 import { origin, type Receipt, type Receipts } from "../mail/receipts.ts";
 import { send } from "../mail/server.ts";
-import { bounded, current, historyLimit, reader } from "../mail/store.ts";
+import { bounded, current, historyLimit, opened } from "../mail/store.ts";
 import { sameEnvelope } from "../mail/transcript.ts";
 import { halts } from "./hold.ts";
 import { inventory } from "./inventory.ts";
@@ -15,8 +15,6 @@ import { handoff, proofName, type Park, type Wake } from "./park.ts";
 import { active, eligible, standsBy } from "./roles.ts";
 import { read as snoozes } from "./snooze/ledger.ts";
 import { cycles } from "./snooze/roster.ts";
-
-const opened = reader("sessions-proof");
 
 type Dependency = Extract<Wake, { kind: "dependency" }>;
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
