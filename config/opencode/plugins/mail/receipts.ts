@@ -45,6 +45,14 @@ const schema = `
   CREATE INDEX IF NOT EXISTS repeats ON receipt(host,repeat) WHERE repeat IS NOT NULL;
   CREATE TABLE IF NOT EXISTS audit(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,PRIMARY KEY(host,root));
   CREATE TABLE IF NOT EXISTS topic_delivery(host TEXT NOT NULL,id TEXT NOT NULL,life INTEGER,PRIMARY KEY(host,id));
+  CREATE TABLE IF NOT EXISTS delivery(seq INTEGER PRIMARY KEY AUTOINCREMENT,receipt INTEGER NOT NULL UNIQUE,life INTEGER);
+  CREATE TRIGGER IF NOT EXISTS landed AFTER UPDATE ON receipt
+    WHEN OLD.delivered IS NULL AND NEW.delivered IS NOT NULL AND NEW.status='delivered' AND NEW.sender<>NEW.recipient
+      AND NOT EXISTS(SELECT 1 FROM delivery WHERE receipt=NEW.seq)
+    BEGIN
+      INSERT INTO delivery(receipt,life)
+        VALUES(NEW.seq,(SELECT life FROM topic_delivery WHERE host=NEW.host AND id=NEW.id));
+    END;
   CREATE TABLE IF NOT EXISTS roster(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,carried TEXT NOT NULL,PRIMARY KEY(host,root));
   CREATE INDEX IF NOT EXISTS pending_sender ON receipt(host,sender,recipient) WHERE status='pending';
   DROP INDEX IF EXISTS active;
