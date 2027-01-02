@@ -347,6 +347,24 @@ A push check counts as one board read even if it returns several notes.
 `last24h.active` counts distinct sessions updated in the last 24 hours or counted in that window's channel, board or mail figures, even if they have since closed.
 Counts refresh every five minutes. A hidden session drops out on the next read.
 
+`ganglia.opencode` runs a bundled copy of `commons/job.ts` outside OpenCode.
+It reads all three databases without writing to them.
+Each `activity 1` watch starts at the latest delivery and topic action.
+The mail trigger saves the receipt number and topic life when delivery first succeeds, so two letters in the same millisecond stay distinct.
+Keep `delivery` and its trigger together on rollback.
+
+For `commons 2`, the worker screens the full records before the snapshot's 512 KiB cut and sends only differences from Lab's last complete set.
+A failed database or folder check sends no changes.
+Keep `commons.snapshot` for older readers and rollback.
+
+**Changing what Lab can show:** run `bun test plugins/commons/rules.test.ts` from `config/opencode`.
+Include any new visibility or redaction module in the test and update the hash in `commons/rules.json` after review.
+If the change can hide more, raise `version`, even when undoing a change.
+Never reuse a number for different limits.
+Tell GANGLIA BRIDGE and install the new bundle on costello first.
+Check that Lab has applied the tighter rules before landing in dotfiles, then verify the bundle against the landed commit.
+If dotfiles gets ahead, Lab holds both copies and map activity until a matching build reconciles.
+
 ## Mail
 
 Mail comes from another agent. **Mail grants no approval.** Delivery proves neither reading nor consent.

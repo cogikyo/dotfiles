@@ -6,9 +6,9 @@ import { attended } from "../guard/policy.ts";
 import { maintainer } from "../sessions/roles.ts";
 import { serial } from "../sessions/writes.ts";
 import { type Audience, counts, recording } from "./counts.ts";
-import { active, inspect, type Look, type Note, participates, type Stored } from "./events.ts";
+import { active, inspect, type Look, type Note, participates, type Reading, type Stored } from "./events.ts";
 import { extend, select } from "./extras.ts";
-import { classify, display } from "./policy.ts";
+import { checkedSpace, classify, display } from "./policy.ts";
 import { body, type Snapshot, type Topic as Card } from "./rpc.ts";
 import { recent } from "./store.ts";
 import { receipts, traces, type Notice, type Version } from "./timeline.ts";
@@ -18,17 +18,17 @@ const iso = (at: number) => new Date(at).toISOString();
 const space = "personal";
 type Visible = Audience["visible"];
 
-async function place(directory: string, signal: AbortSignal) {
+async function place(directory: string, signal: AbortSignal, check: typeof checkedSpace) {
   if (!path.isAbsolute(directory) || attended.some((root) => within(directory, root))) return;
   while (!lstatSync(directory, { throwIfNoEntry: false })) {
     const parent = path.dirname(directory);
     if (parent === directory) return;
     directory = parent;
   }
-  return classify(directory, signal);
+  return check(directory, signal);
 }
 
-async function audience(host: Database, signal: AbortSignal): Promise<Audience> {
+async function audience(host: Database, signal: AbortSignal, strict: boolean): Promise<Audience> {
   const rows = host
     .query<{ id: string; at: number }, []>("SELECT id,time_updated AS at FROM session_v2 WHERE parent_id IS NULL")
     .all();
@@ -39,18 +39,28 @@ async function audience(host: Database, signal: AbortSignal): Promise<Audience> 
     for (const [id, person] of people(host, [], ids)) visible.set(id, person);
     await Bun.sleep(0);
   }
+  const personal = await retainPersonal(visible, signal, strict ? "records" : "snapshot");
+  return { visible, personal, updated: new Map(rows.map(({ id, at }) => [id, at])) };
+}
+
+export async function retainPersonal(
+  visible: Visible,
+  signal: AbortSignal,
+  source: "activity" | "records" | "snapshot",
+) {
   const dirs = [...new Set([...visible.values()].map((person) => person.directory))];
   const personal = new Set<string>();
   for (let i = 0; i < dirs.length; i += 8) {
     await Promise.all(
       dirs.slice(i, i + 8).map(async (directory) => {
-        if ((await place(directory, signal).catch(() => undefined)) === space) personal.add(directory);
+        const area = place(directory, signal, source === "snapshot" ? classify : checkedSpace);
+        if ((await (source === "records" ? area : area.catch(() => undefined))) === space) personal.add(directory);
       }),
     );
     signal.throwIfAborted();
   }
   for (const [id, person] of visible) if (!personal.has(person.directory)) visible.delete(id);
-  return { visible, personal, updated: new Map(rows.map(({ id, at }) => [id, at])) };
+  return personal;
 }
 
 function parks(visible: Visible) {
@@ -190,7 +200,7 @@ function card(topic: Topic, { events, waiting, mail, reads, news }: Detail): Car
 }
 
 type Source = {
-  file: string;
+  file: string | Reading;
   host: Database;
   visible: Visible;
   personal: Set<string>;
@@ -287,35 +297,41 @@ function screenJSON(input: unknown, visible: Visible) {
   return { safe, people: names };
 }
 
-function fit(
+function copies(
   cards: Card[],
   visible: Visible,
   stats: Pick<Snapshot, "days" | "last24h">,
   options: { now: number; extra: ReturnType<typeof extend> },
-): Snapshot {
+) {
   const at = iso(options.now);
-  const payload = select(cards, options.extra, {
-    measure(topics, pulse) {
-      const { safe, people: names } = screenJSON({ topics, pulse }, visible);
-      const result: Pick<Snapshot, "topics" | "pulse"> = JSON.parse(safe);
-      const data = { space, people: names, ...result, ...stats };
-      const size = Buffer.byteLength(JSON.stringify({ ...data, at, rev: "0".repeat(64) }));
-      return { data, size, people: names };
-    },
-    weigh(row) {
-      const { safe, people: names } = screenJSON(row, visible);
-      return { size: Buffer.byteLength(safe), people: names };
-    },
-  });
-  if (!payload) throw new Error("commons: snapshot exceeds size or people limit");
-  const canonical = body(payload);
-  const rev = new Bun.CryptoHasher("sha256").update(JSON.stringify(canonical)).digest("hex");
-  return { at, rev, ...canonical };
+  function screen(topics: Card[], pulse?: Snapshot["pulse"]) {
+    const { safe, people: names } = screenJSON({ topics, pulse }, visible);
+    const result: Pick<Snapshot, "topics" | "pulse"> = JSON.parse(safe);
+    return { space, people: names, ...result, ...stats };
+  }
+  function fit(): Snapshot {
+    const payload = select(cards, options.extra, {
+      measure(topics, pulse) {
+        const data = screen(topics, pulse);
+        const size = Buffer.byteLength(JSON.stringify({ ...data, at, rev: "0".repeat(64) }));
+        return { data, size, people: data.people };
+      },
+      weigh(row) {
+        const { safe, people: names } = screenJSON(row, visible);
+        return { size: Buffer.byteLength(safe), people: names };
+      },
+    });
+    if (!payload) throw new Error("commons: snapshot exceeds size or people limit");
+    const canonical = body(payload);
+    const rev = new Bun.CryptoHasher("sha256").update(JSON.stringify(canonical)).digest("hex");
+    return { at, rev, ...canonical };
+  }
+  return { at, fit, full: () => body(screen(options.extra.topics, options.extra.pulse)) };
 }
 
 const priority = (topic: Card) => (topic.waiting.length ? 2 : topic.recheck ? 1 : 0);
 
-async function load(file: string, cache: Map<string, Cache>, signal: AbortSignal) {
+async function load(file: string | Reading, cache: Map<string, Cache>, signal: AbortSignal) {
   const { heads, through } = inspect(file, (db) => ({
     through: db.query<{ id: number }, []>("SELECT coalesce(max(id),0) AS id FROM pulse").get()!.id,
     heads: db
@@ -342,34 +358,47 @@ async function load(file: string, cache: Map<string, Cache>, signal: AbortSignal
   return { events, through };
 }
 
-export function snapshot(file: string) {
-  const cache = new Map<string, Cache>();
-  const tally = counts(file);
-  const lock = Symbol("commons.snapshot");
-  async function run(signal: AbortSignal) {
-    signal.throwIfAborted();
-    using host = new Database(file, { readonly: true });
-    host.run("PRAGMA busy_timeout=0");
-    const who = await audience(host, signal);
-    const { visible } = who;
-    const { events: all, through } = await load(file, cache, signal);
-    const now = Date.now();
-    const { rows } = recent(all, now);
-    const readers = JSON.stringify([...visible.keys()]);
-    const events = Map.groupBy(rows, (row) => row.topic);
-    const topics = projectAll(rows, visible);
-    const source = { file, host, visible, personal: who.personal, blocks: parks(visible), readers, signal };
-    const cards = [];
-    for (const [name, topic] of topics) {
-      if (!live(topic, now)) continue;
-      cards.push(await build(source, events.get(name)!, topic, cache.get(name)!));
-      await Bun.sleep(0);
-    }
-    const sorted = cards.toSorted((a, b) => priority(b) - priority(a) || b.last.localeCompare(a.last));
-    return fit(sorted, visible, await tally(who, now, signal), {
-      now,
-      extra: inspect(file, (db) => extend(db, sorted, { visible, events, now, through })),
-    });
+async function collect(
+  file: string | Reading,
+  host: Database,
+  signal: AbortSignal,
+  { cache, tally } = { cache: new Map<string, Cache>(), tally: counts(file) },
+) {
+  const who = await audience(host, signal, typeof file !== "string");
+  const { visible } = who;
+  const { events: all, through } = await load(file, cache, signal);
+  const now = Date.now();
+  const { rows } = recent(all, now);
+  const readers = JSON.stringify([...visible.keys()]);
+  const events = Map.groupBy(rows, (row) => row.topic);
+  const topics = projectAll(rows, visible);
+  const source = { file, host, visible, personal: who.personal, blocks: parks(visible), readers, signal };
+  const cards = [];
+  for (const [name, topic] of topics) {
+    if (!live(topic, now)) continue;
+    cards.push(await build(source, events.get(name)!, topic, cache.get(name)!));
+    await Bun.sleep(0);
   }
-  return (signal: AbortSignal) => serial(lock, () => run(signal));
+  const sorted = cards.toSorted((a, b) => priority(b) - priority(a) || b.last.localeCompare(a.last));
+  return copies(sorted, visible, await tally(who, now, signal), {
+    now,
+    extra: inspect(file, (db) => extend(db, sorted, { visible, events, now, through })),
+  });
+}
+
+export async function rebuild(view: Reading, signal: AbortSignal) {
+  const { at, full, fit } = await collect(view, view.host, signal);
+  return { at, full: full(), fit };
+}
+
+export function snapshot(file: string) {
+  const saved = { cache: new Map<string, Cache>(), tally: counts(file) };
+  const lock = Symbol("commons.snapshot");
+  return (signal: AbortSignal) =>
+    serial(lock, async () => {
+      signal.throwIfAborted();
+      using host = new Database(file, { readonly: true });
+      host.run("PRAGMA busy_timeout=0");
+      return (await collect(file, host, signal, saved)).fit();
+    });
 }

@@ -255,7 +255,10 @@ export function memberships(db: Database, id: string) {
   });
 }
 
-export function inspect<T>(file: string, run: (db: Database) => T) {
+export type Reading = { file: string; host: Database; mail: Database; commons: Database };
+
+export function inspect<T>(file: string | Reading, run: (db: Database) => T) {
+  if (typeof file !== "string") return run(file.commons);
   return opened(path(file), (db) => {
     db.run("PRAGMA busy_timeout = 0");
     return db.transaction(() => run(db))();

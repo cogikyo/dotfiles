@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { existsSync, realpathSync } from "node:fs";
 import { mailbox } from "../mail/store.ts";
-import { inspect, type Look, read, type Stored } from "./events.ts";
+import { inspect, type Look, read, type Reading, type Stored } from "./events.ts";
 import type { Snapshot } from "./rpc.ts";
 import { day } from "./store.ts";
 import { type Person, project } from "./topics.ts";
@@ -19,15 +19,19 @@ const receipts = `
     AND sender<>recipient AND mail ->> '$.sent'>=? AND json_type(mail,'$.automation') IS NULL
     AND (mail ->> '$.topicSpace' IS NULL OR mail ->> '$.topicSpace'='personal')`;
 
-async function letters(file: string, since: number, signal: AbortSignal) {
+async function letters(file: string | Reading, since: number, signal: AbortSignal) {
+  if (typeof file !== "string") return sent(file.mail, file.file, since, signal);
   const path = mailbox(file);
   if (!existsSync(path)) return [];
   using db = new Database(path, { readonly: true });
   db.run("PRAGMA busy_timeout=0");
+  return await sent(db, realpathSync(file), since, signal);
+}
+
+async function sent(db: Database, host: string, since: number, signal: AbortSignal) {
   const end = db.query<{ seq: number }, []>("SELECT max(seq) AS seq FROM receipt").get()!.seq;
   const query = db.query<Letter, [number, number, string, number]>(receipts);
   const rows = [];
-  const host = realpathSync(file);
   for (let i = 1; i <= end; i += 512) {
     signal.throwIfAborted();
     rows.push(...query.all(i, Math.min(end, i + 511), host, since));
@@ -41,7 +45,7 @@ export function recording(db: Database) {
   return db.query<{ start: number }, []>("SELECT start FROM recording").get()!.start;
 }
 
-async function past(file: string, since: number, signal: AbortSignal) {
+async function past(file: string | Reading, since: number, signal: AbortSignal) {
   const { start, names, reads } = inspect(file, (db) => {
     const began = recording(db);
     const rows =
@@ -82,7 +86,7 @@ async function past(file: string, since: number, signal: AbortSignal) {
   return { start, groups };
 }
 
-async function sample(file: string, now: number, signal: AbortSignal) {
+async function sample(file: string | Reading, now: number, signal: AbortSignal) {
   const today = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO("America/Los_Angeles").startOfDay();
   const week = Array.from({ length: 7 }, (_, i) => today.subtract({ days: 6 - i }));
   const since = week[0].epochMilliseconds;
@@ -149,7 +153,7 @@ function tally(data: Awaited<ReturnType<typeof sample>>, { visible, updated, per
   };
 }
 
-export function counts(file: string) {
+export function counts(file: string | Reading) {
   let data: Awaited<ReturnType<typeof sample>> | undefined;
   let cached: ReturnType<typeof tally> | undefined;
   return async (audience: Audience, now: number, signal: AbortSignal): Promise<Pick<Snapshot, "days" | "last24h">> => {

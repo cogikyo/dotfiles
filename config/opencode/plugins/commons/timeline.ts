@@ -3,7 +3,7 @@ import { Schema } from "effect";
 import { existsSync, realpathSync } from "node:fs";
 import { RootID } from "../focus/rpc.ts";
 import { mailbox, opened } from "../mail/store.ts";
-import { Event, parsed, type Stored } from "./events.ts";
+import { Event, parsed, type Reading, type Stored } from "./events.ts";
 import { label, Name, Space } from "./policy.ts";
 import { people, tagged, type Topic } from "./topics.ts";
 
@@ -114,15 +114,12 @@ export function heard(host: Database, space: Space, topic: Topic) {
 }
 
 export function receipts(
-  file: string,
+  file: string | Reading,
   space: Space,
   topic: string,
   { since, timeout }: { since: number; timeout: number },
 ) {
-  const path = mailbox(file);
-  if (!existsSync(path)) return [];
-  return opened(path, (db) => {
-    db.run(`PRAGMA busy_timeout=${timeout}`);
+  function get(db: Database, host: string) {
     return db
       .query<Letter & { origin: string; directory: string; automation: number }, [string, string, string, number]>(`
     SELECT id,origin,directory,json_type(mail,'$.automation') IS NOT NULL AS automation,
@@ -130,8 +127,15 @@ export function receipts(
       CASE WHEN status='delivered' THEN delivered END AS delivered
     FROM receipt WHERE host=? AND mail ->> '$.topicSpace'=? AND mail ->> '$.topic'=? AND mail ->> '$.sent'>=?
       AND status<>'abandoned' ORDER BY seq`)
-      .all(realpathSync(file), space, topic, since)
+      .all(host, space, topic, since)
       .filter(({ subject }) => label(subject) !== null);
+  }
+  if (typeof file !== "string") return get(file.mail, file.file);
+  const path = mailbox(file);
+  if (!existsSync(path)) return [];
+  return opened(path, (db) => {
+    db.run(`PRAGMA busy_timeout=${timeout}`);
+    return get(db, realpathSync(file));
   });
 }
 

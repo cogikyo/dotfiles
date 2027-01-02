@@ -1,10 +1,13 @@
 import { Schema } from "effect";
+import { execFile } from "node:child_process";
+import { lstatSync, readFileSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import { confine, expand, located, tilde, within } from "../guard/paths.ts";
-import { attended, personal, plain } from "../guard/policy.ts";
+import { promisify } from "node:util";
+import { confine, expand, located, screen, tilde, within } from "../guard/paths.ts";
+import { attended, personal, plain, sensitive } from "../guard/policy.ts";
 import { locate } from "../guard/push.ts";
-import { exec } from "../guard/release.ts";
+import { env, exec } from "../guard/release.ts";
 import { Line, Prose } from "../question/rpc.ts";
 
 const secret =
@@ -63,7 +66,26 @@ export function similar(a: string, b: string) {
   return oneEdit(compact(a), compact(b)) || oneEdit(words(a), words(b));
 }
 
-async function checkout(directory: string, signal: AbortSignal): Promise<{ dir: string; space: Space }> {
+function readable(dir: string) {
+  if (personal(dir)) return true;
+  const file = path.join(dir, "AGENTS.md");
+  const info = lstatSync(file, { throwIfNoEntry: false });
+  if (info?.isFile() && !screen()(file) && sensitive(readFileSync(file, "utf8"))) return false;
+  throw new Error("Cannot confirm a non-personal checkout");
+}
+
+const run = promisify(execFile);
+const checked = {
+  personal: readable,
+  exec: (signal: AbortSignal, ...args: string[]) =>
+    run("git", args, { signal, timeout: 3000, env: { ...env, LC_ALL: "C" } }),
+};
+
+async function checkout(
+  directory: string,
+  signal: AbortSignal,
+  check = { personal, exec },
+): Promise<{ dir: string; space?: Space }> {
   const source = expand(directory);
   if (!path.isAbsolute(source)) throw new Error("Expected an absolute directory");
   const dir = await confine(directory, "/", false);
@@ -71,7 +93,7 @@ async function checkout(directory: string, signal: AbortSignal): Promise<{ dir: 
   const roots = attended.map(located);
   const work = (name: string) => roots.some((root) => within(name, root));
   if (work(dir) && (await stat(dir)).isDirectory()) return { dir, space: "work" };
-  const { stdout } = await exec(
+  const { stdout } = await check.exec(
     signal,
     "-C",
     dir,
@@ -87,14 +109,35 @@ async function checkout(directory: string, signal: AbortSignal): Promise<{ dir: 
   if (!within(dir, top)) throw new Error("Redirected checkout");
   if ([top, git, common].some(work)) return { dir, space: "work" };
   const main = path.dirname(common);
-  if (path.basename(common) !== ".git" || !personal(top) || (top !== main && !personal(main)))
-    throw new Error("Not a personal checkout");
-  return { dir, space: "personal" };
+  const space =
+    path.basename(common) === ".git" && check.personal(top) && (top === main || check.personal(main))
+      ? "personal"
+      : undefined;
+  return { dir, space };
 }
 
-export async function classify(directory: string, signal: AbortSignal) {
+export async function checkedSpace(directory: string, signal: AbortSignal) {
   try {
-    return (await checkout(directory, signal)).space;
+    return (await checkout(directory, signal, checked)).space;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      error.code === 128 &&
+      "stderr" in error &&
+      typeof error.stderr === "string" &&
+      error.stderr.startsWith("fatal: not a git repository (or any")
+    )
+      return;
+    throw error;
+  }
+}
+
+export async function classify(directory: string, signal: AbortSignal): Promise<Space> {
+  try {
+    const { space } = await checkout(directory, signal);
+    if (space) return space;
+    throw new Error("Not a personal checkout");
   } catch {
     throw new Error("Use a work directory or a personal checkout with a personal main checkout.");
   }
