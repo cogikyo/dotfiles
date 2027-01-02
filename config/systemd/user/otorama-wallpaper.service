@@ -1,0 +1,17 @@
+[Unit]
+Description=Otorama live wallpaper
+PartOf=hyprland-session.target
+After=hyprland-session.target
+StartLimitIntervalSec=0
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionFileIsExecutable=%h/.local/bin/otorama
+ConditionPathExists=%h/.config/otorama/wallpaper/config.toml
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/otorama --wallpaper --silent --config %h/.config/otorama/wallpaper/config.toml
+Restart=no
+TimeoutStopSec=5s
+
+[Install]
+WantedBy=hyprland-session.target

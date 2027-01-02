@@ -235,7 +235,7 @@ Release removes the tag, restarts desktop GLava if the display profile wants it,
 It also reconnects the configured Bluetooth device, except when releasing the greeter's boot lock.
 Lock and release do not touch Spotify or other media players.
 
-Hyprland's `misc:session_lock_xray` keeps the wallpaper layer rendering under the transparent lock surface, so the lock shows hyprpaper's wallpaper.
+Hyprland's `misc:session_lock_xray` keeps the background layer rendering under the transparent lock surface, so the lock shows the optional Otorama wallpaper when running or hyprpaper's still behind it.
 hyprd passes the cover workspace to the lock client as `LOCK_COVER_WORKSPACE`.
 The lock UI shows the still image unless Hyprland reports that the focused workspace is the cover workspace, it has no windows, no window is pinned, no special workspace is open, and no layer-shell surface sits above the background layer.
 Until its first check returns, the lock surface on the focused monitor stays clear, and other monitors show the still; the still appears if the check fails or takes longer than 1 second.
