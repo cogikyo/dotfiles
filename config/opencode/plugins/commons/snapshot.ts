@@ -146,6 +146,12 @@ type Detail = {
   news: Mark[];
 };
 
+function reminder(note: Note | undefined, mail: Detail["mail"]) {
+  if (!note) return;
+  const origin = JSON.stringify(["commons", note.seq]);
+  return mail.find((row) => row.origin === origin);
+}
+
 function card(topic: Topic, { events, waiting, mail, reads, news }: Detail): Card {
   const { name, kind, keeper, tagline, note, posts, members } = topic;
   const notes = events.filter((row) => row.kind === "note");
@@ -158,7 +164,7 @@ function card(topic: Topic, { events, waiting, mail, reads, news }: Detail): Car
     handed.set(mark.session, Math.max(mark.at, handed.get(mark.session) ?? 0));
   }
   if (note) for (const { session, board } of reads) if (board !== null && board >= note.at) seen.add(session);
-  const recheck = note && mail.find((row) => row.origin === JSON.stringify(["commons", note.seq]));
+  const recheck = reminder(note, mail);
   const joins = events.flatMap((row) => {
     if (row.kind !== "join") return [];
     const { why, ref } = row.data;
@@ -213,6 +219,7 @@ type Source = {
   host: Database;
   visible: Visible;
   personal: Set<string>;
+  failed: ReadonlySet<string>;
   blocks: ReturnType<typeof parks>;
   readers: string;
   signal: AbortSignal;
@@ -238,7 +245,12 @@ function lookups({ file, readers }: Source, first: Stored) {
 async function build(source: Source, rows: Stored[], topic: Topic, cache: Cache) {
   const { file, host, visible, blocks, signal } = source;
   const { name } = topic;
-  const mail = receipts(file, space, name, { since: rows[0].at, timeout: 0 }).filter(
+  const letters = receipts(file, space, name, { since: rows[0].at, timeout: 0 });
+  if (source.failed.size) {
+    const target = reminder(topic.note, letters)?.to;
+    if (target && source.failed.has(target)) throw new Error("Cannot check reminder recipient");
+  }
+  const mail = letters.filter(
     ({ from, to, automation, directory }) =>
       !automation && source.personal.has(directory) && visible.has(from) && visible.has(to),
   );
@@ -374,14 +386,14 @@ async function collect(
   { cache, tally } = { cache: new Map<string, Cache>(), tally: counts(file) },
 ) {
   const who = await audience(host, signal, typeof file !== "string");
-  const { visible } = who;
+  const { visible, personal, failed } = who;
   const { events: all, through } = await load(file, cache, signal);
   const now = Date.now();
   const { rows } = recent(all, now);
   const readers = JSON.stringify([...visible.keys()]);
   const events = Map.groupBy(rows, (row) => row.topic);
   const topics = projectAll(rows, visible);
-  const source = { file, host, visible, personal: who.personal, blocks: parks(visible), readers, signal };
+  const source = { file, host, visible, personal, failed, blocks: parks(visible), readers, signal };
   const cards = [];
   for (const [name, topic] of topics) {
     if (!live(topic, now)) continue;
@@ -393,7 +405,7 @@ async function collect(
     now,
     extra: inspect(file, (db) => extend(db, sorted, { visible, events, now, through })),
   });
-  return { ...result, failed: who.failed };
+  return { ...result, failed };
 }
 
 export async function rebuild(view: Reading, signal: AbortSignal) {

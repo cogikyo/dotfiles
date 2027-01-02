@@ -356,8 +356,10 @@ Keep `delivery` and its trigger together on rollback.
 For `commons 2`, the worker screens the full records before the snapshot's 512 KiB cut and sends only differences from Lab's last complete set.
 If a database check fails, the worker sends no changes.
 If a folder check fails, the worker hides its sessions for that pass.
-It sends no changes if any of those sessions wrote in an active personal topic or has a `person:` record in Lab.
+It sends no changes if Lab has a `person:` record for any of those sessions.
+It also skips the update if one wrote in an active personal topic, keeps it or received a reminder for its current note.
 After a handoff, the opener's original entry still sets the channel's kind and tagline even if Lab no longer lists the opener.
+Lab can also show the reminder time without listing the recipient.
 Keep `commons.snapshot` for older readers and rollback.
 
 **Changing what Lab can show:** run `bun test plugins/commons/rules.test.ts` from `config/opencode`.

@@ -21,28 +21,23 @@ async function fixture() {
   const file = `${root}/host.db`;
   execFileSync("git", ["init", "--quiet", root]);
   const host = new Database(file);
-  host.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY,title,directory,parent_id,fork_session_id,time_archived,metadata,time_updated);
+  host.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY,title,directory,parent_id,fork_session_id,time_archived,metadata,time_updated,workspace_id,time_created);
+    CREATE TABLE session_inbox(session_id,type,payload);
     CREATE TABLE session_message(id,session_id,type,seq,time_created,data);`);
   for (const id of [sender, peer, "ses_other"])
     host.run("INSERT INTO session_v2(id,title,directory,time_updated) VALUES(?,?,?,0)", [id, id, root]);
-  const { db: mail } = new Receipts(file, `${file}.mail.db`);
+  const box = new Receipts(file, `${file}.mail.db`);
+  const mail = box.db;
   await store(file, { get: async () => undefined }).prepare();
   const commons = new Database(path(file));
   const stamp = { space, session: sender, topic: name, at: Date.now() } as const;
   const life = append(commons, { ...stamp, kind: "open", data: { kind: "channel", tagline: "Dates" } });
   function deliver(id: string, to: string, saved: number | null, at = stamp.at) {
+    const letter = JSON.stringify({ topicSpace: space, topic: name, subject: "Confidential", sent: at });
     mail.run(
       `INSERT INTO receipt(host,id,origin,sender,recipient,address,directory,mail,route)
       VALUES(?,?,?,?,?,'',?,?,'info')`,
-      [
-        file,
-        id,
-        id,
-        sender,
-        to,
-        root,
-        JSON.stringify({ topicSpace: space, topic: name, subject: "Confidential", sent: at }),
-      ],
+      [file, id, id, sender, to, root, letter],
     );
     mail.run("INSERT INTO topic_delivery VALUES(?,?,?)", [file, id, saved]);
     mail.run("UPDATE receipt SET delivered=?,status='delivered' WHERE id=?", [at, id]);
@@ -53,6 +48,7 @@ async function fixture() {
     file,
     host,
     commons,
+    box,
     mail,
     deliver,
     stamp,
@@ -187,17 +183,9 @@ async function start({ file, root }: Awaited<ReturnType<typeof fixture>>) {
       await child.stdin.write(JSON.stringify({ type: "watch", watch_id }) + "\n");
       await child.stdin.flush();
     },
-    build(keys: Record<string, string> = {}) {
-      input.write(
-        JSON.stringify({
-          type: "build",
-          attempt: crypto.randomUUID(),
-          base: "0".repeat(64),
-          keys,
-          page: 1,
-          final: true,
-        }) + "\n",
-      );
+    build(keys: Record<string, string> = {}, base = "0".repeat(64)) {
+      const request = { type: "build", attempt: crypto.randomUUID(), base, keys, page: 1, final: true };
+      input.write(JSON.stringify(request) + "\n");
       return next();
     },
     async [Symbol.asyncDispose]() {
@@ -209,13 +197,8 @@ async function start({ file, root }: Awaited<ReturnType<typeof fixture>>) {
   };
 }
 
-function keysOf(rows: { key: string; hash: string }[]) {
-  return Object.fromEntries(rows.map(({ key, hash }) => [key, hash]));
-}
-
-function body(rows: { key: string; body: unknown }[], key: string) {
-  return rows.find((row) => row.key === key)?.body;
-}
+const keysOf = (rows: { key: string; hash: string }[]) => Object.fromEntries(rows.map(({ key, hash }) => [key, hash]));
+const body = (rows: { key: string; body: unknown }[], key: string) => rows.find((row) => row.key === key)?.body;
 
 test("the bundled job reads without writes, and rebuilds quoted IDs against current visibility", async () => {
   using view = await fixture();
@@ -252,6 +235,43 @@ for (const [pass, keys] of Object.entries({ "first fill": {}, refresh: held })) 
     expect(keysOf((await job.build(keys)).rows)).toHaveProperty(`topic:${name}`);
   });
 }
+
+test("a handoff cannot remove a topic before Lab knows its new keeper", async () => {
+  using view = await fixture();
+  const rules = `${view.checkout(peer)}/AGENTS.md`;
+  await using job = await start(view);
+  const { rows, digest } = await job.build();
+  const keys = keysOf(rows);
+  expect(body(rows, `topic:${name}`)).toMatchObject({ keeper: sender });
+  expect(keys).not.toHaveProperty(`person:${peer}`);
+  append(view.commons, { ...view.stamp, kind: "keep", data: { to: peer } });
+  writeFileSync(rules, "Personal", { mode: 0 });
+  expect(await job.build(keys, digest)).toEqual({ type: "failed", attempt: expect.any(String) });
+  chmodSync(rules, 0o600);
+  const next = await job.build(keys, digest);
+  expect(next).toMatchObject({ base: digest, removed: [] });
+  expect(body(next.rows, `topic:${name}`)).toMatchObject({ keeper: peer });
+});
+
+test("a reminder to a closed keeper's owner cannot disappear when the owner's folder check fails", async () => {
+  using view = await fixture();
+  const { host, commons, stamp, box } = view;
+  const directory = view.checkout(peer);
+  const data = { text: "Review", source: "PM", until: stamp.at + 600_000, repos: [] };
+  const note = append(commons, { ...stamp, kind: "note", data });
+  host.run("UPDATE session_v2 SET time_archived=1 WHERE id=?", [sender]);
+  box.recheck(note, peer, { directory, space }, { topic: name, body: "Review" });
+  await using job = await start(view);
+  const { rows, digest } = await job.build();
+  const keys = keysOf(rows);
+  expect(body(rows, `topic:${name}`)).toHaveProperty("recheck");
+  expect(keys).not.toHaveProperty(`person:${peer}`);
+  writeFileSync(`${directory}/AGENTS.md`, "Personal", { mode: 0 });
+  expect((await job.build(keys, digest)).type).toBe("failed");
+  host.run("UPDATE session_v2 SET time_archived=NULL WHERE id=?", [sender]);
+  append(commons, { ...stamp, kind: "note", data });
+  expect((await job.build(keys, digest)).type).toBe("batch");
+});
 
 test("a channel still depends on its archived opener after a keeper handoff", async () => {
   using view = await fixture();
@@ -300,15 +320,16 @@ for (const folder of ["bare", ".git", ".ssh"]) {
   test(`an archived session in ${folder} stays out without blocking other topics`, async () => {
     using view = await fixture();
     const { root, host, commons, stamp } = view;
+    append(commons, { ...stamp, kind: "post", data: { text: `Ask ${peer}`, to: [peer] } });
     const dir = `${root}/${folder}`;
     if (folder === "bare") execFileSync("git", ["init", "--bare", "--quiet", dir]);
     if (folder === ".ssh") mkdirSync(dir);
     host.run("UPDATE session_v2 SET directory=?,time_archived=1 WHERE id=?", [dir, peer]);
-    append(commons, { ...stamp, kind: "post", data: { text: `Ask ${peer}` } });
     await using job = await start(view);
     const batch = await job.build(held);
     expect(batch.type).toBe("batch");
     expect(body(batch.rows, "post:2")).toMatchObject({ text: "Ask [hidden]" });
+    expect(body(batch.rows, "post:2")).not.toHaveProperty("to");
   });
 }
 

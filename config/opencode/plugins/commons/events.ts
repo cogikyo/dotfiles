@@ -242,6 +242,18 @@ export function active(db: Database, space: Space, topic?: string, source: keyof
   return rows.toReversed();
 }
 
+export function dependsOn(db: Database, failed: ReadonlySet<string>) {
+  const query = db.query(
+    `WITH failed AS (SELECT value FROM json_each(?))
+     SELECT 1 FROM journal j WHERE space='personal'
+       AND (session IN failed OR (kind='keep' AND ${participant} IN failed
+         AND seq=(SELECT max(seq) FROM event WHERE space=j.space AND topic=j.topic AND kind='keep')))
+       AND NOT EXISTS (SELECT 1 FROM event WHERE space=j.space AND topic=j.topic AND kind='close' AND seq>=j.seq)
+       LIMIT 1`,
+  );
+  return query.get(JSON.stringify([...failed])) !== null;
+}
+
 export function memberships(db: Database, id: string) {
   const topics = db.query<{ space: Space; topic: string }, [string]>(
     `SELECT DISTINCT space,topic FROM event WHERE ${participant}=? AND ${membership}`,

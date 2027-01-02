@@ -5,7 +5,7 @@ import { isAbsolute } from "node:path";
 import { parentPort, Worker, workerData } from "node:worker_threads";
 import { mailbox } from "../mail/store.ts";
 import { head, scan } from "./activity.ts";
-import { path } from "./events.ts";
+import { dependsOn, path } from "./events.ts";
 import { batches, Build } from "./records.ts";
 import { rebuild } from "./snapshot.ts";
 
@@ -87,14 +87,7 @@ async function read(file: string, keys: ReadonlyMap<string, string>) {
   const copy = await rebuild(view, AbortSignal.timeout(30_000));
   if (copy.failed.size) {
     for (const id of copy.failed) if (keys.has(`person:${id}`)) throw new Error("Cannot check published person");
-    const writer = view.commons
-      .query(
-        `SELECT 1 FROM journal j WHERE j.space='personal' AND j.session IN (SELECT value FROM json_each(?))
-          AND NOT EXISTS (SELECT 1 FROM event WHERE space=j.space AND topic=j.topic AND kind='close' AND seq>=j.seq)
-          LIMIT 1`,
-      )
-      .get(JSON.stringify([...copy.failed]));
-    if (writer) throw new Error("Cannot check active topic writer");
+    if (dependsOn(view.commons, copy.failed)) throw new Error("Cannot check active topic writer or keeper");
   }
   host.check();
   mail.check();
