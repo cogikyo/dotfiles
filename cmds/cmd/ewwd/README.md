@@ -152,7 +152,9 @@ Leaving `paused` or losing the hearing signal discards the last reply and any pe
 
 The handset shows what a click would stop, not whether the phone microphone is in use.
 It runs `cogictl voice off --wait=1s` even if the call just ended.
-All other voice icons run [`hyprd voice`](../hyprd/README.md#voice).
+All other voice icons and Super+Shift+' run `cogictl voice toggle`.
+This stops a call or a start in progress and toggles room listening when the controller is idle.
+If the state is uncertain, it stops voice.
 
 ### Music
 
