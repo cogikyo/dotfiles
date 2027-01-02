@@ -880,6 +880,7 @@ Never override a hold Cullyn requested. Leave the keep in place if its purpose i
 For an unrecorded clean landing in a covered repo, `sweep` takes the absolute `repo`, local `branch` and absolute `checkout` if attached.
 It archives and removes both. Dirty, unmerged, kept, protected or occupied copies cannot be swept.
 An active visiting root, lane or job blocks a sweep even between checkout calls.
+After a completed visit to a merged branch with its own commits, the Maintainer's sweep ignores only its current turn; jobs, queued work, active lanes and unfinished calls still block it.
 On a zero-commit checkout, recorded use by any open or parked root also blocks it.
 
 The tool checks for active use, locks, hidden index changes, sensitive paths and unknown files.

@@ -688,6 +688,49 @@ test("sweep waits for visiting roots between calls, including active lanes and r
   expect(existsSync(checkout)).toBe(false);
 });
 
+test("sweep ignores only the Maintainer's own turn after a completed visit to a landed branch with commits", async () => {
+  covered();
+  git(repo, "worktree", "add", "-q", "-b", branch, checkout);
+  db.run("UPDATE session_v2 SET time_busy=1,time_idle=0 WHERE id=?", [maintainer]);
+  visit(maintainer);
+  const active = `(${maintainer}) is still active`;
+  await denied(sweep(), active);
+  commit(repo, "advance");
+  git(checkout, "merge", "--ff-only", "master");
+  await denied(sweep(), active);
+
+  git(repo, "merge", "--ff-only", commit(checkout, "feature"));
+  db.run("UPDATE session_v2 SET directory=? WHERE id=?", [checkout, maintainer]);
+  await denied(sweep(), `(${maintainer}) out of the checkout`);
+  db.run("UPDATE session_v2 SET directory=? WHERE id=?", [repo, maintainer]);
+  db.run("INSERT INTO job VALUES ('job',?,'running')", [maintainer]);
+  await denied(sweep(), active);
+  db.run("UPDATE job SET status='done'");
+  db.run("INSERT INTO session_inbox VALUES ('input',?,'user','{}',1)", [maintainer]);
+  await denied(sweep(), active);
+  db.run("DELETE FROM session_inbox");
+  db.run("UPDATE session_v2 SET time_compacting=1 WHERE id=?", [maintainer]);
+  await denied(sweep(), active);
+  db.run("UPDATE session_v2 SET time_compacting=NULL,time_suspended=1 WHERE id=?", [maintainer]);
+  await denied(sweep(), active);
+  db.run("UPDATE session_v2 SET time_suspended=NULL WHERE id=?", [maintainer]);
+  db.run("INSERT INTO session_v2 (id,parent_id,directory,time_busy) VALUES ('ses_lane',?,?,1)", [maintainer, repo]);
+  await denied(sweep(), active);
+  db.run("UPDATE session_v2 SET time_idle=2 WHERE id='ses_lane'");
+
+  visit(maintainer, true);
+  await denied(sweep(), `(${maintainer}) has an unfinished call`);
+  db.run("UPDATE session_message SET data=json_set(data,'$.content[0].state.status','completed')");
+  visit(visitor);
+  db.run("UPDATE session_v2 SET time_busy=1 WHERE id=?", [visitor]);
+  visit(maintainer);
+  await denied(sweep(), `(${visitor}) is still active`);
+  db.run("DELETE FROM kv WHERE value ->> '$.session'=?", [visitor]);
+  await sweep();
+  expect(existsSync(checkout)).toBe(false);
+  expect(git(repo, "branch", "--list", branch)).toBe("");
+});
+
 function blockArchive() {
   const store = `${vault(file)}/${digest([repo, stamp(`${repo}/.git`)])}.git`;
   mkdirSync(vault(file), { mode: 0o700, recursive: true });

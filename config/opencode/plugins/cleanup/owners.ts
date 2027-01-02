@@ -238,6 +238,7 @@ type Session = {
   title: string | null;
   closed: number;
   active: number;
+  otherActivity: number;
   held: number;
   role: string | null;
   metadata: string | null;
@@ -264,17 +265,20 @@ export function roster(file: string) {
       WITH RECURSIVE family(id,root) AS (
         SELECT id,id FROM session_v2 WHERE parent_id IS NULL
         UNION ALL SELECT s.id,f.root FROM session_v2 s JOIN family f ON s.parent_id=f.id
+      ), activity AS (
+        SELECT s.*, (${is.compacting} OR ${is.suspended} OR EXISTS (SELECT 1 FROM ${is.jobs})
+          OR EXISTS (SELECT 1 FROM ${is.inbox} AND NOT (type IS 'synthetic' AND payload ->> '$.metadata.source' IS 'done'
+            AND coalesce(payload ->> '$.metadata.state','') IN ('closed','research','archived')))) AS otherActivity
+        FROM session_v2 s
       )
       SELECT s.id, f.root, s.directory,
         s.metadata ->> '$."$opencode_experimental_cwd".absolute' AS cwd, s.title,
         s.metadata -> '$.sessionRole' AS role, s.time_archived IS NOT NULL OR s.metadata -> '$.closed' IS NOT NULL AS closed,
-        (${is.busy} OR ${is.compacting} OR ${is.suspended} OR EXISTS (SELECT 1 FROM ${is.jobs})
-          OR EXISTS (SELECT 1 FROM ${is.inbox} AND NOT (type IS 'synthetic' AND payload ->> '$.metadata.source' IS 'done'
-            AND coalesce(payload ->> '$.metadata.state','') IN ('closed','research','archived')))) AS active,
+        (${is.busy} OR s.otherActivity) AS active, s.otherActivity,
         r.metadata -> '$.park' IS NOT NULL AND r.metadata -> '$.park.check' IS NULL OR r.revert IS NOT NULL AS held,
         CASE WHEN s.id = f.root AND (r.metadata -> '$.parkHold' IS NOT NULL OR r.metadata -> '$.workflowStop' IS NOT NULL)
           THEN json_object('parkHold',r.metadata -> '$.parkHold','workflowStop',r.metadata -> '$.workflowStop') END AS metadata
-      FROM family f JOIN session_v2 s ON s.id=f.id JOIN session_v2 r ON r.id=f.root
+      FROM family f JOIN activity s ON s.id=f.id JOIN session_v2 r ON r.id=f.root
       WHERE s.metadata -> '$.closed' IS NULL OR s.id = f.root OR active`)
       .all();
     const roots = new Map(sessions.filter((row) => row.id === row.root).map((row) => [row.id, row]));
@@ -433,8 +437,9 @@ function cleared(item: Copy, use: Use, current: Roster, lane: boolean) {
   );
 }
 
-function sweepBlocker(authored: boolean, root: Session | undefined, busy: boolean) {
-  if (busy) return "is still active";
+function sweepBlocker(authored: boolean, root: Session | undefined, lane: boolean, owner: string) {
+  const busy = authored && root?.id === owner ? root.otherActivity : root?.active;
+  if (lane || busy) return "is still active";
   if (!root || (closed(root) && !root.held)) return;
   if (!authored) return "used this zero-commit checkout";
 }
@@ -454,9 +459,8 @@ export function visitors(item: Copy, current: Roster, snap: Snapshot, sweep = fa
     if (use.status === "error" || (snap.merged && !sweep && done) || !inside(dir, use.dir)) continue;
     const from = current.roots.get(use.root);
     const lane = lanes.has(use.root);
-    const busy = lane || !!from?.active;
     if (done && sweep) {
-      const blocker = sweepBlocker(authored, from, busy);
+      const blocker = sweepBlocker(authored, from, lane, item.owner);
       if (blocker) throw new Error(`${who(current, use.root)} ${blocker}.`);
       continue;
     }
@@ -470,7 +474,7 @@ export function visitors(item: Copy, current: Roster, snap: Snapshot, sweep = fa
     found.set(use.root, {
       root: use.root,
       held: !!from?.held,
-      busy,
+      busy: lane || !!from?.active,
       unfinished: !done || !!found.get(use.root)?.unfinished,
     });
   }
