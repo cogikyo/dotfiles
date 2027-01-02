@@ -354,7 +354,10 @@ The mail trigger saves the receipt number and topic life when delivery first suc
 Keep `delivery` and its trigger together on rollback.
 
 For `commons 2`, the worker screens the full records before the snapshot's 512 KiB cut and sends only differences from Lab's last complete set.
-A failed database or folder check sends no changes.
+If a database check fails, the worker sends no changes.
+If a folder check fails, the worker hides its sessions for that pass.
+It sends no changes if any of those sessions wrote in an active personal topic or has a `person:` record in Lab.
+After a handoff, the opener's original entry still sets the channel's kind and tagline even if Lab no longer lists the opener.
 Keep `commons.snapshot` for older readers and rollback.
 
 **Changing what Lab can show:** run `bun test plugins/commons/rules.test.ts` from `config/opencode`.

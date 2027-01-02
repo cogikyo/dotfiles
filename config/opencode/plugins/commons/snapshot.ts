@@ -28,7 +28,7 @@ async function place(directory: string, signal: AbortSignal, check: typeof check
   return check(directory, signal);
 }
 
-async function audience(host: Database, signal: AbortSignal, strict: boolean): Promise<Audience> {
+async function audience(host: Database, signal: AbortSignal, strict: boolean) {
   const rows = host
     .query<{ id: string; at: number }, []>("SELECT id,time_updated AS at FROM session_v2 WHERE parent_id IS NULL")
     .all();
@@ -39,8 +39,8 @@ async function audience(host: Database, signal: AbortSignal, strict: boolean): P
     for (const [id, person] of people(host, [], ids)) visible.set(id, person);
     await Bun.sleep(0);
   }
-  const personal = await retainPersonal(visible, signal, strict ? "records" : "snapshot");
-  return { visible, personal, updated: new Map(rows.map(({ id, at }) => [id, at])) };
+  const { personal, failed } = await retainPersonal(visible, signal, strict ? "records" : "snapshot");
+  return { visible, personal, failed, updated: new Map(rows.map(({ id, at }) => [id, at])) };
 }
 
 export async function retainPersonal(
@@ -50,17 +50,26 @@ export async function retainPersonal(
 ) {
   const dirs = [...new Set([...visible.values()].map((person) => person.directory))];
   const personal = new Set<string>();
+  const errors = new Set<string>();
   for (let i = 0; i < dirs.length; i += 8) {
     await Promise.all(
       dirs.slice(i, i + 8).map(async (directory) => {
-        const area = place(directory, signal, source === "snapshot" ? classify : checkedSpace);
-        if ((await (source === "records" ? area : area.catch(() => undefined))) === space) personal.add(directory);
+        try {
+          if ((await place(directory, signal, source === "snapshot" ? classify : checkedSpace)) === space)
+            personal.add(directory);
+        } catch {
+          if (source === "records") errors.add(directory);
+        }
       }),
     );
     signal.throwIfAborted();
   }
-  for (const [id, person] of visible) if (!personal.has(person.directory)) visible.delete(id);
-  return personal;
+  const failed = new Set<string>();
+  for (const [id, person] of visible) {
+    if (errors.has(person.directory)) failed.add(id);
+    if (!personal.has(person.directory)) visible.delete(id);
+  }
+  return { personal, failed };
 }
 
 function parks(visible: Visible) {
@@ -380,15 +389,16 @@ async function collect(
     await Bun.sleep(0);
   }
   const sorted = cards.toSorted((a, b) => priority(b) - priority(a) || b.last.localeCompare(a.last));
-  return copies(sorted, visible, await tally(who, now, signal), {
+  const result = copies(sorted, visible, await tally(who, now, signal), {
     now,
     extra: inspect(file, (db) => extend(db, sorted, { visible, events, now, through })),
   });
+  return { ...result, failed: who.failed };
 }
 
 export async function rebuild(view: Reading, signal: AbortSignal) {
-  const { at, full, fit } = await collect(view, view.host, signal);
-  return { at, full: full(), fit };
+  const { at, full, fit, failed } = await collect(view, view.host, signal);
+  return { at, full: full(), fit, failed };
 }
 
 export function snapshot(file: string) {

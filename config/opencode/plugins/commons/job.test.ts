@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
@@ -57,6 +57,12 @@ async function fixture() {
     deliver,
     stamp,
     life,
+    checkout(id: string) {
+      const dir = `${root}/${id}`;
+      execFileSync("git", ["init", "--quiet", dir]);
+      host.run("UPDATE session_v2 SET directory=? WHERE id=?", [dir, id]);
+      return dir;
+    },
     [Symbol.dispose]() {
       commons.close();
       mail.close();
@@ -99,10 +105,7 @@ test("same-ms deliveries stay distinct, without stale topics, hidden peers or la
       ],
     },
   ]);
-  host.run("UPDATE session_v2 SET directory=? WHERE id=?", [`${view.root}/outside`, peer]);
-  mkdirSync(`${view.root}/outside`);
-  execFileSync("git", ["init", "--quiet", `${view.root}/outside`]);
-  writeFileSync(`${view.root}/outside/AGENTS.md`, "Sensitive repo");
+  writeFileSync(`${view.checkout(peer)}/AGENTS.md`, "Sensitive repo");
   deliver("work", peer, life);
   const next = await scan(view, "watch", batch.position, head(view));
   expect(JSON.parse(next.lines[0]).rows).toEqual([{ ...mailRow, key: "mail:6" }]);
@@ -206,6 +209,14 @@ async function start({ file, root }: Awaited<ReturnType<typeof fixture>>) {
   };
 }
 
+function keysOf(rows: { key: string; hash: string }[]) {
+  return Object.fromEntries(rows.map(({ key, hash }) => [key, hash]));
+}
+
+function body(rows: { key: string; body: unknown }[], key: string) {
+  return rows.find((row) => row.key === key)?.body;
+}
+
 test("the bundled job reads without writes, and rebuilds quoted IDs against current visibility", async () => {
   using view = await fixture();
   const { commons, host, stamp } = view;
@@ -219,7 +230,7 @@ test("the bundled job reads without writes, and rebuilds quoted IDs against curr
   const first = await job.build();
   expect(versions()).toEqual(before);
   expect(first.type).toBe("batch");
-  const keys = Object.fromEntries(first.rows.map(({ key, hash }: { key: string; hash: string }) => [key, hash]));
+  const keys = keysOf(first.rows);
   expect(keys).toHaveProperty(`person:${peer}`);
   expect(await job.build(keys)).toMatchObject({ rows: [], removed: [], final: true, digest: first.digest });
   host.run("UPDATE session_v2 SET title='[REFUSALS] Hidden' WHERE id=?", [peer]);
@@ -228,25 +239,172 @@ test("the bundled job reads without writes, and rebuilds quoted IDs against curr
   expect(next.rows).toMatchObject([{ key: `post:${seq}`, body: { text: "Ask [hidden]" } }]);
 });
 
-test("the worker sends no removals for an unreadable AGENTS.md", async () => {
+const held = { [`person:${sender}`]: "0".repeat(64) };
+
+for (const [pass, keys] of Object.entries({ "first fill": {}, refresh: held })) {
+  test(`an unreadable AGENTS.md for a personal writer blocks the ${pass}`, async () => {
+    using view = await fixture();
+    const file = `${view.root}/AGENTS.md`;
+    writeFileSync(file, "Personal", { mode: 0 });
+    await using job = await start(view);
+    expect((await job.build(keys)).type).toBe("failed");
+    chmodSync(file, 0o600);
+    expect(keysOf((await job.build(keys)).rows)).toHaveProperty(`topic:${name}`);
+  });
+}
+
+test("a channel still depends on its archived opener after a keeper handoff", async () => {
+  using view = await fixture();
+  const { host, commons, stamp } = view;
+  const dir = view.checkout(peer);
+  host.run("UPDATE session_v2 SET time_archived=1 WHERE id=?", [peer]);
+  const sessionRole = { role: "coordinator", root: sender, scope: "Urgent" };
+  host.run("UPDATE session_v2 SET metadata=? WHERE id=?", [JSON.stringify({ sessionRole }), sender]);
+  const urgent = { ...stamp, topic: "urgent" };
+  append(commons, { ...urgent, session: peer, kind: "open", data: { kind: "channel", tagline: "Priorities" } });
+  append(commons, { ...urgent, session: peer, kind: "keep", data: { to: sender } });
+  append(commons, {
+    ...urgent,
+    kind: "note",
+    data: { text: "Current rank", source: "PM", until: stamp.at + 3_600_000, repos: [], rank: ["ses_other"] },
+  });
+  await using job = await start(view);
+  const first = await job.build();
+  const keys = keysOf(first.rows);
+  expect(keys).not.toHaveProperty(`person:${peer}`);
+  const note = { rank: ["ses_other"] };
+  expect(body(first.rows, "topic:urgent")).toMatchObject({ kind: "channel", tagline: "Priorities", note });
+  writeFileSync(`${dir}/AGENTS.md`, "Personal", { mode: 0 });
+  expect((await job.build(keys)).type).toBe("failed");
+  append(commons, { ...urgent, kind: "close", data: {} });
+  append(commons, { ...urgent, kind: "open", data: { kind: "channel", tagline: "New priorities" } });
+  expect((await job.build(keys)).type).toBe("batch");
+});
+
+test("a failed guard inventory cannot remove an existing person", async () => {
+  using view = await fixture();
+  const dir = `${view.root}/repo`;
+  execFileSync("git", ["init", "--quiet", dir]);
+  view.host.run("UPDATE session_v2 SET directory=?", [dir]);
+  await using job = await start(view);
+  expect((await job.build(held)).type).toBe("batch");
+  chmodSync(view.root, 0o300);
+  try {
+    expect((await job.build(held)).type).toBe("failed");
+  } finally {
+    chmodSync(view.root, 0o700);
+  }
+});
+
+for (const folder of ["bare", ".git", ".ssh"]) {
+  test(`an archived session in ${folder} stays out without blocking other topics`, async () => {
+    using view = await fixture();
+    const { root, host, commons, stamp } = view;
+    const dir = `${root}/${folder}`;
+    if (folder === "bare") execFileSync("git", ["init", "--bare", "--quiet", dir]);
+    if (folder === ".ssh") mkdirSync(dir);
+    host.run("UPDATE session_v2 SET directory=?,time_archived=1 WHERE id=?", [dir, peer]);
+    append(commons, { ...stamp, kind: "post", data: { text: `Ask ${peer}` } });
+    await using job = await start(view);
+    const batch = await job.build(held);
+    expect(batch.type).toBe("batch");
+    expect(body(batch.rows, "post:2")).toMatchObject({ text: "Ask [hidden]" });
+  });
+}
+
+test("a failed folder check hides a new mail recipient but cannot remove a published one", async () => {
+  using view = await fixture();
+  const { commons, stamp, life } = view;
+  const rules = `${view.checkout(peer)}/AGENTS.md`;
+  append(commons, { ...stamp, kind: "post", data: { text: `Ask ${peer}` } });
+  pulse(commons, { ...stamp, life, act: "mail", to: peer });
+  await using job = await start(view);
+  writeFileSync(rules, "Personal", { mode: 0 });
+  const first = await job.build(held);
+  expect(first.type).toBe("batch");
+  expect(JSON.stringify(first.rows)).not.toContain(peer);
+  chmodSync(rules, 0o600);
+  const keys = keysOf(first.rows);
+  const next = await job.build(keys);
+  expect(body(next.rows, "post:2")).toMatchObject({ text: `Ask ${peer}` });
+  expect(body(next.rows, "pulse:1")).toMatchObject({ to: peer });
+  const added = keysOf(next.rows);
+  expect(added).toHaveProperty(`person:${peer}`);
+  chmodSync(rules, 0);
+  expect((await job.build({ ...keys, ...added })).type).toBe("failed");
+});
+
+test("Git warnings with a successful checkout do not hide personal sessions", async () => {
+  using view = await fixture();
+  writeFileSync(`${view.root}/git`, '#!/bin/sh\necho warning >&2\nexec /usr/bin/git "$@"\n', { mode: 0o700 });
+  await using job = await start(view);
+  expect((await job.build(held)).rows).toContainEqual(expect.objectContaining({ key: `person:${sender}` }));
+});
+
+test("definite folder exclusions remove a previously published person", async () => {
+  using view = await fixture();
+  const { root, host } = view;
+  await using job = await start(view);
+  const removed = async () => expect((await job.build(held)).removed).toEqual(Object.keys(held));
+  writeFileSync(`${root}/AGENTS.md`, "Sensitive repo");
+  await removed();
+  renameSync(`${root}/AGENTS.md`, `${root}/rules`);
+  symlinkSync("rules", `${root}/AGENTS.md`);
+  await removed();
+  renameSync(`${root}/AGENTS.md`, `${root}/link`);
+  renameSync(`${root}/.git`, `${root}/unused`);
+  await removed();
+  writeFileSync(`${root}/.git`, "gitdir: ../absent/.git/worktrees/topic\n");
+  await removed();
+  host.run("UPDATE session_v2 SET directory=?", [`${root}/rules`]);
+  await removed();
+});
+
+test("inaccessible Git metadata is not proof of a non-repository", async () => {
   using view = await fixture();
   await using job = await start(view);
-  const { root } = view;
-  const keys = { "topic:release": "0".repeat(64) };
-  const file = `${root}/AGENTS.md`;
-  writeFileSync(file, "Personal", { mode: 0 });
-  expect((await job.build(keys)).type).toBe("failed");
-  chmodSync(file, 0o600);
-  expect((await job.build(keys)).type).toBe("batch");
+  chmodSync(`${view.root}/.git`, 0);
+  try {
+    expect((await job.build(held)).type).toBe("failed");
+  } finally {
+    chmodSync(`${view.root}/.git`, 0o700);
+  }
+});
+
+test("a path redirected during the Git check aborts the pass", async () => {
+  using view = await fixture();
+  const { root, host } = view;
+  mkdirSync(`${root}/other`);
+  symlinkSync(root, `${root}/link`);
+  host.run("UPDATE session_v2 SET directory=?", [`${root}/link`]);
+  writeFileSync(`${root}/git`, `#!/bin/sh\nln -snf "$HOME/other" "$HOME/link"\nexec /usr/bin/git "$@"\n`, {
+    mode: 0o700,
+  });
+  await using job = await start(view);
+  expect((await job.build(held)).type).toBe("failed");
+});
+
+test("a failed or inconsistent git check cannot remove records", async () => {
+  using view = await fixture();
+  await using job = await start(view);
+  const git = `${view.root}/git`;
+  const attempt = async (command: string) => {
+    writeFileSync(git, `#!/bin/sh\n${command}\n`, { mode: 0o700 });
+    expect((await job.build(held)).type).toBe("failed");
+  };
+  await attempt("kill -KILL $$");
+  await attempt("echo nonsense");
+  await attempt(
+    "echo 'fatal: not a git repository (or any of the parent directories): .git' >&2; echo 'Permission denied' >&2; exit 128",
+  );
+  await attempt("echo 'fatal: not a git repository: /absent' >&2; exit 128");
 });
 
 test("a git timeout aborts the pass instead of removing records", async () => {
   using view = await fixture();
   await using job = await start(view);
-  const { root } = view;
-  const keys = { "topic:release": "0".repeat(64) };
-  writeFileSync(`${root}/git`, "#!/bin/sh\nexec sleep 10\n", { mode: 0o700 });
-  expect((await job.build(keys)).type).toBe("failed");
+  writeFileSync(`${view.root}/git`, "#!/bin/sh\nexec sleep 10\n", { mode: 0o700 });
+  expect((await job.build(held)).type).toBe("failed");
 }, 10000);
 
 test("an open watch notices a replacement with the same sequence head", async () => {

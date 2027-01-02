@@ -4,7 +4,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { confine, expand, located, screen, tilde, within } from "../guard/paths.ts";
+import { confine, expand, located, tilde, within } from "../guard/paths.ts";
 import { attended, personal, plain, sensitive } from "../guard/policy.ts";
 import { locate } from "../guard/push.ts";
 import { env, exec } from "../guard/release.ts";
@@ -66,71 +66,114 @@ export function similar(a: string, b: string) {
   return oneEdit(compact(a), compact(b)) || oneEdit(words(a), words(b));
 }
 
-function readable(dir: string) {
-  if (personal(dir)) return true;
+async function readable(dir: string) {
+  if ((await confine(dir, "/", false)) !== dir) throw new Error("Checkout changed");
   const file = path.join(dir, "AGENTS.md");
   const info = lstatSync(file, { throwIfNoEntry: false });
-  if (info?.isFile() && !screen()(file) && sensitive(readFileSync(file, "utf8"))) return false;
-  throw new Error("Cannot confirm a non-personal checkout");
+  if (!info) return true;
+  if (!info.isFile()) return false;
+  if ((await confine(file, "/", false)) !== file) throw new Error("AGENTS.md changed");
+  return !sensitive(readFileSync(file, "utf8"));
 }
 
 const run = promisify(execFile);
+const discovery = Schema.is(
+  Schema.Struct({
+    code: Schema.Literal(128),
+    killed: Schema.Literal(false),
+    signal: Schema.Null,
+    stdout: Schema.Literal(""),
+    stderr: Schema.String,
+  }),
+);
+
+function orphan(file: string, stderr: string) {
+  const pointer = /^gitdir: ([^\r\n]+)\r?\n?$/u.exec(readFileSync(file, "utf8"))?.[1];
+  if (!pointer) return false;
+  const target = path.resolve(path.dirname(file), pointer);
+  const missing =
+    stderr === `fatal: gitfile does not point to a valid repository: ${file}\n` ||
+    stderr === `fatal: not a git repository: ${target}\n` ||
+    stderr === `fatal: not a git repository: ${pointer}\n`;
+  return missing && !lstatSync(target, { throwIfNoEntry: false });
+}
+
+function outside(dir: string, stderr: string) {
+  const boundary =
+    /^fatal: not a git repository \(or any parent up to mount point (\/[^\n]*)\)\nStopping at filesystem boundary \(GIT_DISCOVERY_ACROSS_FILESYSTEM not set\)\.\n$/u.exec(
+      stderr,
+    )?.[1];
+  const absent =
+    stderr === "fatal: not a git repository (or any of the parent directories): .git\n" ||
+    (!!boundary && within(dir, boundary));
+  for (let current = dir; ; current = path.dirname(current)) {
+    const file = path.join(current, ".git");
+    const info = lstatSync(file, { throwIfNoEntry: false });
+    if (info) return !absent && info.isFile() && orphan(file, stderr);
+    if (current === boundary || current === path.dirname(current)) return absent;
+  }
+}
+
+const revision = (dir: string) => [
+  "-C",
+  dir,
+  "rev-parse",
+  "--path-format=absolute",
+  "--show-toplevel",
+  "--git-dir",
+  "--git-common-dir",
+];
+const ordinary = { personal, exec: (signal: AbortSignal, dir: string) => exec(signal, ...revision(dir)) };
 const checked = {
   personal: readable,
-  exec: (signal: AbortSignal, ...args: string[]) =>
-    run("git", args, { signal, timeout: 3000, env: { ...env, LC_ALL: "C" } }),
+  async exec(signal: AbortSignal, dir: string) {
+    try {
+      return await run("git", revision(dir), { signal, timeout: 3000, env: { ...env, LC_ALL: "C" } });
+    } catch (error) {
+      if (discovery(error) && outside(dir, error.stderr)) return;
+      throw error;
+    }
+  },
 };
 
-async function checkout(
-  directory: string,
+async function area(
+  dir: string,
   signal: AbortSignal,
-  check = { personal, exec },
-): Promise<{ dir: string; space?: Space }> {
+  check: typeof ordinary | typeof checked,
+): Promise<Space | undefined> {
+  const roots = attended.map(located);
+  const work = (name: string) => roots.some((root) => within(name, root));
+  if (work(dir) && (await stat(dir)).isDirectory()) return "work";
+  const result = await check.exec(signal, dir);
+  if (!result) return;
+  const parts = result.stdout.trimEnd().split("\n");
+  if (parts.length !== 3 || !parts.every(path.isAbsolute)) throw new Error("Unknown checkout");
+  const [top, git, common] = await Promise.all(parts.map((part) => realpath(part)));
+  if (!within(dir, top)) throw new Error("Redirected checkout");
+  if ([top, git, common].some(work)) return "work";
+  const main = path.dirname(common);
+  if (path.basename(common) === ".git" && (await check.personal(top)) && (top === main || (await check.personal(main))))
+    return "personal";
+}
+
+async function checkout(directory: string, signal: AbortSignal) {
   const source = expand(directory);
   if (!path.isAbsolute(source)) throw new Error("Expected an absolute directory");
   const dir = await confine(directory, "/", false);
   if (dir !== (await realpath(source))) throw new Error("Ambiguous checkout path");
-  const roots = attended.map(located);
-  const work = (name: string) => roots.some((root) => within(name, root));
-  if (work(dir) && (await stat(dir)).isDirectory()) return { dir, space: "work" };
-  const { stdout } = await check.exec(
-    signal,
-    "-C",
-    dir,
-    "rev-parse",
-    "--path-format=absolute",
-    "--show-toplevel",
-    "--git-dir",
-    "--git-common-dir",
-  );
-  const parts = stdout.trimEnd().split("\n");
-  if (parts.length !== 3 || !parts.every(path.isAbsolute)) throw new Error("Unknown checkout");
-  const [top, git, common] = await Promise.all(parts.map((part) => realpath(part)));
-  if (!within(dir, top)) throw new Error("Redirected checkout");
-  if ([top, git, common].some(work)) return { dir, space: "work" };
-  const main = path.dirname(common);
-  const space =
-    path.basename(common) === ".git" && check.personal(top) && (top === main || check.personal(main))
-      ? "personal"
-      : undefined;
-  return { dir, space };
+  return { dir, space: await area(dir, signal, ordinary) };
 }
 
 export async function checkedSpace(directory: string, signal: AbortSignal) {
-  try {
-    return (await checkout(directory, signal, checked)).space;
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      error.code === 128 &&
-      "stderr" in error &&
-      typeof error.stderr === "string" &&
-      error.stderr.startsWith("fatal: not a git repository (or any")
-    )
-      return;
-    throw error;
-  }
+  const dir = await confine(directory, "/", false);
+  const before = await stat(dir);
+  if (!before.isDirectory()) return;
+  const space = await area(dir, signal, checked);
+  const source = expand(directory);
+  const after = await stat(source);
+  if (before.dev !== after.dev || before.ino !== after.ino || dir !== (await realpath(source)))
+    throw new Error("Checkout changed");
+  return space;
 }
 
 export async function classify(directory: string, signal: AbortSignal): Promise<Space> {

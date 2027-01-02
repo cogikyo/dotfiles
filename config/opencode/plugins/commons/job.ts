@@ -79,12 +79,23 @@ class Reader {
   }
 }
 
-async function read(file: string) {
+async function read(file: string, keys: ReadonlyMap<string, string>) {
   using host = new Reader(file);
   using mail = new Reader(mailbox(file));
   using commons = new Reader(path(file));
   const view = { file, host: host.begin(), mail: mail.begin(), commons: commons.begin() };
   const copy = await rebuild(view, AbortSignal.timeout(30_000));
+  if (copy.failed.size) {
+    for (const id of copy.failed) if (keys.has(`person:${id}`)) throw new Error("Cannot check published person");
+    const writer = view.commons
+      .query(
+        `SELECT 1 FROM journal j WHERE j.space='personal' AND j.session IN (SELECT value FROM json_each(?))
+          AND NOT EXISTS (SELECT 1 FROM event WHERE space=j.space AND topic=j.topic AND kind='close' AND seq>=j.seq)
+          LIMIT 1`,
+      )
+      .get(JSON.stringify([...copy.failed]));
+    if (writer) throw new Error("Cannot check active topic writer");
+  }
   host.check();
   mail.check();
   commons.check();
@@ -107,7 +118,7 @@ async function records(file: string) {
     if (!final) continue;
     let pages;
     try {
-      pages = batches(await read(file), current);
+      pages = batches(await read(file, current.keys), current);
     } catch {
       send(4, JSON.stringify({ type: "failed", attempt }));
     }
