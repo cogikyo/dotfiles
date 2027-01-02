@@ -72,7 +72,6 @@ function revive(run: Run, session: Session.Info, saved: Saved): Entry {
     withdrawal: Deferred.makeUnsafe(),
     stop: Deferred.makeUnsafe(),
     restored: saved,
-    stays: true,
     offered: true,
   };
 }
@@ -149,6 +148,7 @@ const restore = (run: Run, sessionID: string, tries = 60): Effect.Effect<void> =
   );
 
 type Typed = { sessionID: Session.ID; callID: string; messageID: string; at: number };
+type Check = (entry: Entry, form: string | undefined) => boolean;
 
 const released = (sessionID: Session.ID, pending: (entry: Entry | undefined) => boolean) =>
   Effect.callback<void>((resume) => {
@@ -227,14 +227,21 @@ const withdrawSaved = Effect.fn("publish.withdrawSaved")(function* (run: Run, se
   return gone;
 }, Effect.scoped);
 
-const direct = Effect.fn("publish.direct")(function* (run: Run, { sessionID, callID, messageID, at }: Typed) {
+const direct = Effect.fn("publish.direct")(function* (
+  run: Run,
+  { sessionID, callID, messageID, at }: Typed,
+  check?: Check,
+) {
   const session = yield* find(run, sessionID);
-  if (!session || (yield* recorded(run, sessionID, callID))) return;
+  if (!session || (yield* recorded(run, sessionID, callID)))
+    return check ? "the offer is gone or already answered" : undefined;
   const saved = yield* run.saves.lost(sessionID);
   if (saved?.callID !== callID) return "that card was already answered, replaced or reloading";
   if (saved.rows.some(({ item }) => cardOnly(item))) return "this offer needs its own card";
   if (yield* run.ships.busy(sessionID)) return "another approved set is still running";
   const entry = revive(run, session, saved);
+  const form = check && (yield* run.saves.form(sessionID, saved));
+  if (check && !check(entry, form)) return "the message no longer confirms this card";
   const end = (why: string) => run.saves.remove(sessionID).pipe(Effect.as(why));
   const stop = stopped(session);
   if (stop && stop.at > saved.startedAt) return yield* end("he hit Stop after it was offered");
@@ -248,33 +255,50 @@ const direct = Effect.fn("publish.direct")(function* (run: Run, { sessionID, cal
   if (same === undefined) return "its commits couldn't be checked in time";
   if (!same) return yield* end("its commits or destinations changed");
   if (status(run.file, sessionID).held) return "this project is snoozing";
+  if (check && !check(entry, form)) return "the message no longer confirms this card";
   if (entry.local) candidates.set(sessionID, entry.local);
   const ship = run.ships.create(
     { root: sessionID, callID, since: at, said: messageID },
     entry.rows,
     entry.rows.map(() => ({ kind: "approved" })),
   );
-  yield* run.ships.save(ship);
-  yield* run.saves.remove(sessionID).pipe(
-    Effect.andThen(run.records.restore(entry, false)),
-    Effect.andThen(run.records.decided(sessionID, callID, kinds(ship))),
-    Effect.catchCause((cause) => Effect.logError("publish: typed answer not listed", { sessionID, cause })),
+  yield* run.ships.save(ship).pipe(
+    Effect.andThen(
+      run.saves.remove(sessionID).pipe(
+        Effect.andThen(run.records.restore(entry, false)),
+        Effect.andThen(run.records.decided(sessionID, callID, kinds(ship))),
+        Effect.catchCause((cause) => Effect.logError("publish: typed answer not listed", { sessionID, cause })),
+      ),
+    ),
+    Effect.andThen(run.ships.drive(sessionID).pipe(Effect.forkIn(run.scope))),
+    Effect.uninterruptible,
   );
-  yield* run.ships.drive(sessionID).pipe(Effect.forkIn(run.scope));
 });
 
-export const take = (run: Run, typed: Typed) =>
+export const submit = (run: Run, typed: Typed, check?: Check) =>
   Effect.gen(function* () {
-    yield* released(typed.sessionID, (live) => live?.context.id === typed.callID);
-    const free = yield* slot(typed.sessionID);
-    const why = yield* (free ? direct(run, typed) : Effect.succeed("a newer offer replaced it")).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logError("publish: typed approval failed", { ...typed, cause }).pipe(Effect.as("Publish hit an error")),
-      ),
-      Effect.ensuring(Effect.sync(() => free?.())),
+    const closing = released(typed.sessionID, (live) => live?.context.id === typed.callID);
+    yield* check ? closing.pipe(wait) : closing;
+    const ready = slot(typed.sessionID);
+    const free = yield* Effect.acquireRelease(
+      check ? ready.pipe(wait) : ready,
+      (release) => Effect.sync(() => release?.()),
+      { interruptible: true },
     );
-    if (why) yield* tell(run, { ...typed, why, typed: true });
-  }).pipe(
+    return yield* (free ? direct(run, typed, check) : Effect.succeed("a newer offer replaced it")).pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logError("publish: typed approval failed", { ...typed, cause }).pipe(
+              Effect.as("Publish hit an error"),
+            ),
+      ),
+    );
+  }).pipe(Effect.scoped);
+
+export const take = (run: Run, typed: Typed) =>
+  submit(run, typed).pipe(
+    Effect.flatMap((why) => (why ? tell(run, { ...typed, why, typed: true }) : Effect.void)),
     Effect.catchCause((cause) => Effect.logError("publish: typed approval not reported", { ...typed, cause })),
     Effect.uninterruptible,
   );
@@ -320,7 +344,7 @@ export const adopt = Effect.fn("publish.adopt")(function* (run: Run, entry: Entr
       .write(entry)
       .pipe(Effect.catchCause((cause) => Effect.logError("publish: offer not saved", { sessionID, cause })));
   const state = registration(entry);
-  if (state === "gone") {
+  if (state === "gone" || dropped(entry)) {
     invalidate(entry, "session");
     return yield* finish(run, entry);
   }

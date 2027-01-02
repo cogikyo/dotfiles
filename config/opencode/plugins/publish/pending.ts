@@ -12,6 +12,7 @@ import type { candidate, Input } from "./offer.ts";
 import type { Row } from "./rpc.ts";
 import type { Saved, saves } from "./saved.ts";
 import type { Ships } from "./set.ts";
+import type { Proof } from "./yes.ts";
 
 export type Run = {
   ctx: Plugin.Context;
@@ -23,6 +24,7 @@ export type Run = {
   saves: ReturnType<typeof saves>;
   ships: Ships;
   typed: Map<string, { sessionID: Session.ID; callID: string }>;
+  proofs: Map<string, Proof>;
   before: Inventory;
   closed?: boolean;
 };
@@ -47,14 +49,13 @@ export type Entry = {
   worker?: boolean;
   form?: Form.Info;
   confirmed?: boolean;
+  openedAt?: number;
   sending?: boolean;
   delivered?: boolean;
   reason?: Row["reason"];
-  cause?: string;
   offered?: boolean;
   detached?: Detached;
   restored?: Saved;
-  stays?: boolean;
   kept?: boolean;
 };
 
@@ -132,10 +133,7 @@ export function reply(entry: Entry, id: string, at: number, answer?: Form.Answer
   Deferred.doneUnsafe(entry.signal, Effect.succeed(structuredClone(answer)));
 }
 
-export function invalidate(entry: Entry, reason: Row["reason"], cause?: string) {
-  if (!entry.reason) {
-    entry.reason = reason;
-    entry.cause = cause;
-  }
+export function invalidate(entry: Entry, reason: Row["reason"]) {
+  entry.reason ??= reason;
   Deferred.doneUnsafe(entry.stop, Effect.void);
 }

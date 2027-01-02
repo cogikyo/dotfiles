@@ -27,10 +27,11 @@ import { adopt, here, recover, take, withdraw } from "./restore.ts";
 import { tidy } from "./replay.ts";
 import { detach, finish, idle, suspend } from "./review.ts";
 import { api } from "./rpc.ts";
-import { approve, heard } from "./said.ts";
+import { approve } from "./said.ts";
 import { saves } from "./saved.ts";
 import { approved, progress, ships, shipping, type Ship } from "./set.ts";
 import { find } from "./tell.ts";
+import { prompt, yes } from "./yes.ts";
 
 export { awaiting } from "./history.ts";
 
@@ -42,6 +43,7 @@ const description = [
   "Publish runs approved pushes, local landings and posts itself, one at a time, each only after the last is confirmed, and stops the set at the first failure or doubt.",
   "It hands you an approved deploy or buy to run once; report it with `report` before anything after it starts.",
   "Call it alone and end the turn, unless the result says the running plan already approved the set. An approval covers exactly these effects once; any change needs a new call.",
+  "If Cullyn clearly says to ship the whole open set now, use `yes` with his whole message verbatim, including unrelated discussion. Judge intent in context, not by keywords. Never infer approval from a question alone, quoted mention, condition, partial yes, reservation, hold or unclear target. Never use it for sensitive or force pushes, posts, buys, plans or the bare `just send it` shortcut.",
   "A post is the exact text the user will read before approving, so draft it in full. Never post any other way.",
   instructions,
   guidance,
@@ -51,86 +53,91 @@ const description = [
 const QUEUED =
   "Queued Publish review. End the turn now. Nothing is approved until the user answers. Do not ask a separate question or repeat the effects.";
 
-const AUTOMATIC = "an automatic message reached this session before Cullyn answered";
-const endings: Record<string, string | undefined> = {
-  "session.inbox.enqueued": AUTOMATIC,
-  "session.execution.started": AUTOMATIC,
-  "session.execution.failed": "the turn that offered it failed",
-};
+const events = [
+  "form.replied",
+  "form.cancelled",
+  "session.execution.started",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.inbox.enqueued",
+  "session.inbox.delivery.changed",
+  "session.inbox.cancelled",
+  "session.moved",
+  "session.archived",
+  "session.deleted",
+  "location.shutdown",
+] as const;
 
-const watch = (run: Run) =>
-  run.ctx.event
-    .subscribe({
-      types: [
-        "form.replied",
-        "form.cancelled",
-        "session.execution.started",
-        "session.execution.succeeded",
-        "session.execution.failed",
-        "session.execution.interrupted",
-        "session.inbox.enqueued",
-        "session.moved",
-        "session.archived",
-        "session.deleted",
-        "location.shutdown",
-      ],
-    })
-    .pipe(
-      Stream.runForEach((event) =>
-        Effect.gen(function* () {
-          if (event.type === "location.shutdown") {
-            if (event.location && here(run, event.location)) yield* suspend(run);
+export const watch = (run: Run) =>
+  run.ctx.event.subscribe({ types: events }).pipe(
+    Stream.runForEach((event) =>
+      Effect.gen(function* () {
+        if (event.type === "location.shutdown") {
+          if (event.location && here(run, event.location)) yield* suspend(run);
+          return;
+        }
+        const { sessionID } = event.data;
+        const proof = run.proofs.get(sessionID);
+        if (event.type === "session.inbox.delivery.changed" || event.type === "session.inbox.cancelled") {
+          if (proof?.messageID === event.data.inboxID) run.proofs.delete(sessionID);
+          return;
+        }
+        if (event.type === "session.inbox.enqueued" && proof?.messageID === event.data.inboxID)
+          proof.admitted = event.data.item?.type === "user" && event.data.item.delivery === "steer";
+        if (event.type === "session.deleted" && shipping(sessionID))
+          yield* run.ships.abandon(sessionID).pipe(Effect.forkIn(run.scope));
+        const entry = offers.get(sessionID);
+        const messageID = event.type === "session.inbox.enqueued" ? event.data.inboxID : "";
+        const typed = run.typed.get(messageID);
+        if (typed) {
+          yield* take(run, { ...typed, messageID, at: event.created }).pipe(Effect.forkIn(run.scope));
+          run.typed.delete(messageID);
+          if (entry?.context.id === typed.callID && Deferred.isDoneUnsafe(entry.signal)) {
+            entry.chat = { messageID, admitted: true };
             return;
           }
-          const { sessionID } = event.data;
-          if (event.type === "session.deleted" && shipping(sessionID))
-            yield* run.ships.abandon(sessionID).pipe(Effect.forkIn(run.scope));
-          const entry = offers.get(sessionID);
-          const messageID = event.type === "session.inbox.enqueued" ? event.data.inboxID : "";
-          const typed = run.typed.get(messageID);
-          if (typed) {
-            yield* take(run, { ...typed, messageID, at: event.created }).pipe(Effect.forkIn(run.scope));
-            run.typed.delete(messageID);
-            if (entry?.context.id === typed.callID && Deferred.isDoneUnsafe(entry.signal)) {
-              entry.chat = { messageID, admitted: true };
-              return;
-            }
-          }
-          if (!entry || !run.owned.has(entry)) return;
-          if (event.type === "form.replied") return reply(entry, event.data.id, event.created, event.data.answer);
-          if (event.type === "form.cancelled") return event.location && reply(entry, event.data.id, event.created);
-          if (entry.chat && !entry.sending) {
-            if (event.type === "session.inbox.enqueued" && event.data.inboxID === entry.chat.messageID) {
-              yield* approve(run, entry, entry.chat);
-              if (entry.chat.settled) entry.answered ??= event.created;
-              return;
-            }
-            if (event.type === "session.execution.started" && entry.chat.admitted) return;
-          }
-          if (!follows(event, entry.sequence)) return;
-          if (event.type === "session.execution.succeeded") return yield* idle(run, sessionID);
-          if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return;
-          if (entry.stays && !typed && event.type !== "session.archived" && event.type !== "session.deleted") {
-            const gone = yield* Effect.try(() => dropped(entry)).pipe(
-              Effect.catchCause((cause) =>
-                Effect.logError("publish: kept a card unchecked", { sessionID, cause }).pipe(Effect.as(false)),
-              ),
-            );
-            const ended = event.type === "session.execution.failed" || event.type === "session.execution.interrupted";
-            if (!gone) return ended ? yield* idle(run, sessionID) : undefined;
-          }
-          if (
-            entry.sending &&
-            (event.type === "session.execution.started" ||
-              (event.type === "session.inbox.enqueued" && event.data.item?.type !== "user"))
-          )
+        }
+        if (!entry || !run.owned.has(entry)) return;
+        if (event.type === "form.replied") return reply(entry, event.data.id, event.created, event.data.answer);
+        if (event.type === "form.cancelled") return event.location && reply(entry, event.data.id, event.created);
+        if (entry.chat && !entry.sending) {
+          if (event.type === "session.inbox.enqueued" && event.data.inboxID === entry.chat.messageID) {
+            yield* approve(run, entry, entry.chat);
+            if (entry.chat.settled) entry.answered ??= event.created;
             return;
-          invalidate(entry, "session", endings[event.type]);
-          if (!entry.worker) yield* finish(run, entry);
-        }),
-      ),
-      Effect.forkScoped({ startImmediately: true }),
-    );
+          }
+          if (event.type === "session.execution.started" && entry.chat.admitted) return;
+        }
+        if (!follows(event, entry.sequence)) return;
+        if (event.type === "session.execution.succeeded") return yield* idle(run, sessionID);
+        if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return;
+        if (
+          !typed &&
+          event.type !== "session.archived" &&
+          event.type !== "session.deleted" &&
+          event.type !== "session.moved"
+        ) {
+          const gone = yield* Effect.try(() => dropped(entry)).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logError("publish: kept a card unchecked", { sessionID, cause }).pipe(Effect.as(false)),
+            ),
+          );
+          const ended = event.type === "session.execution.failed" || event.type === "session.execution.interrupted";
+          if (!gone) return ended ? yield* idle(run, sessionID) : undefined;
+        }
+        if (
+          entry.sending &&
+          (event.type === "session.execution.started" ||
+            (event.type === "session.inbox.enqueued" && event.data.item?.type !== "user"))
+        )
+          return;
+        invalidate(entry, "session");
+        if (!entry.worker) yield* finish(run, entry);
+      }),
+    ),
+    Effect.forkScoped({ startImmediately: true }),
+  );
 
 const pending = () => new Tool.Error({ message: "Publish review, approved work or session input is already pending." });
 
@@ -187,10 +194,9 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
     (ended && DateTime.toEpochMillis(ended) >= DateTime.toEpochMillis(busy))
   )
     return yield* new Tool.Error({ message: "Only a running top-level Collab can offer Publish." });
-  if (offers.get(sessionID)?.stays)
+  if (offers.has(sessionID))
     return yield* new Tool.Error({
-      message:
-        "Cullyn still has a Publish card to answer. It is open, or opens when this turn ends. If the work is wrong or has changed, call publish({ withdraw: true }) first.",
+      message: "Cullyn still has a Publish card to answer. Call publish({ withdraw: true }) before offering another.",
     });
   const reviewed = yield* generation(run.file, sessionID);
   if (yield* run.ships.busy(sessionID))
@@ -237,8 +243,12 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
 }, Effect.scoped);
 
 const execute = (run: Run) =>
-  Effect.fn("publish.execute")(function* ({ effects, report, withdraw: back }: Call, context: Tool.Context) {
+  Effect.fn("publish.execute")(function* (
+    { effects, report, withdraw: back, yes: words }: Call,
+    context: Tool.Context,
+  ) {
     if (effects) return yield* queue(run, { effects }, context);
+    if (words) return yield* yes(run, context, words);
     if (back) return yield* withdraw(run, context);
     const { sessionID } = context;
     if (!(yield* run.ships.report(sessionID, report!)))
@@ -348,6 +358,7 @@ export default Plugin.define({
         saves: saves(ctx),
         ships: sets,
         typed: new Map(),
+        proofs: new Map(),
         before,
       };
       yield* Effect.addFinalizer(() =>
@@ -372,10 +383,8 @@ export default Plugin.define({
         )
           continue;
         cancelDetach(entry);
-        if (entry.owner instanceof Set) {
-          entry.owner.delete(entry);
-          entry.stays = !!entry.restored;
-        } else entry.owner.owned.delete(entry);
+        if (entry.owner instanceof Set) entry.owner.delete(entry);
+        else entry.owner.owned.delete(entry);
         entry.owner = run;
         entry.withdrawal ??= Deferred.makeUnsafe();
         run.owned.add(entry);
@@ -393,7 +402,7 @@ export default Plugin.define({
           Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("publish: sets unavailable", cause),
         ),
       );
-      yield* ctx.session.hook("prompt", (event) => heard(run, event));
+      yield* ctx.session.hook("prompt", (event) => prompt(run, event));
       yield* ctx.tool.hook("execute.before", ({ tool, input }) =>
         tool !== "publish" || !Schema.is(Call)(input) || Option.isSome(exact(input))
           ? Effect.void

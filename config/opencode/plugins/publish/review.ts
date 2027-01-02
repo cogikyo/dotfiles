@@ -15,7 +15,7 @@ import { ineligible } from "../done/state.ts";
 import { candidates } from "../guard/release.ts";
 import { answer, bound, close } from "./answer.ts";
 import { unchanged } from "./check.ts";
-import { standing, strayed, valid } from "./history.ts";
+import { cardFailure, standing, valid } from "./history.ts";
 import { drift } from "./landing.ts";
 import { interrupted } from "./ledger.ts";
 import { cardOnly, decide, form } from "./offer.ts";
@@ -32,7 +32,7 @@ const causes = {
 };
 
 const mourn = (run: Run, entry: Entry) => {
-  const { reason, cause, offered, context, rows, form: shown } = entry;
+  const { reason, offered, context, rows, form: shown } = entry;
   if (reason === "cancelled" || !offered) return Effect.void;
   const { sessionID, messageID, id: callID } = context;
   return tell(run, {
@@ -41,7 +41,7 @@ const mourn = (run: Run, entry: Entry) => {
     callID,
     items: rows.map(({ item }) => item),
     formID: shown?.id,
-    why: strayed(entry) ?? cause ?? causes[reason === "refs" || reason === "session" ? reason : "unknown"],
+    why: cardFailure(entry) ?? causes[reason === "refs" || reason === "session" ? reason : "unknown"],
   });
 };
 
@@ -174,6 +174,7 @@ const ask = Effect.fn("publish.ask")(function* (run: Run, entry: Entry) {
       entry.context,
       entry.rows.map(({ item }) => item),
     );
+    entry.openedAt ??= Date.now();
     const created = yield* run.api.create(structuredClone(entry.form)).pipe(Effect.uninterruptible);
     if (!isDeepStrictEqual(entry.form, created)) return;
   }

@@ -124,6 +124,10 @@ This covers a recording or long dictated feedback on a draft or a direction, not
 - **Dedicated gates** stay separate from both `questions` and `question`:
   - `publish` for a push or deploy needing the user's yes, and for every post, with its exact text.
     - Offer everything that ships together as one set, in the order it runs.
+    - If Cullyn clearly approves every ordinary push and deploy on the open card now, call `publish({ yes: "<his whole message verbatim>" })` alone in that turn.
+      - Judge his intent in context, including unrelated discussion.
+      - A question alone, a quote, a condition, a partial yes, a reservation, a hold or an unclear target gives no approval.
+      - Never use `yes` for sensitive or force pushes, posts, buys, plans or a different card.
     - Publish itself acts on "just send it". Never post because he said so in chat.
   - `publish` with one `buy` alone for anything that spends his money. Only his tap on that card approves it.
     - If he needs to open a page, put the link on a card. Never send him to a terminal on his phone.

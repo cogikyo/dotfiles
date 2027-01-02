@@ -194,7 +194,7 @@ function body(ship: Ship, next?: Row) {
   const { rows, form, said: message } = ship;
   const what = rows.length > 1 ? "set" : local(rows[0]) ? "landing" : rows[0].item.kind;
   const by = message
-    ? `Cullyn approved this ${what} by typing "just send it" (${message}).`
+    ? `Cullyn approved this ${what} in chat (${message}).`
     : form
       ? `The user answered Publish form ${form}.`
       : "The running plan pre-approved this set.";

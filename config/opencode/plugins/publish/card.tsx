@@ -5,6 +5,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untra
 import { inline } from "../question/inline.ts";
 import { chatEditor, restore } from "../question/quote.ts";
 import { Action, bold, ink, Prose, Rail, secondary } from "../question/sidebar.tsx";
+import { composer } from "./composer.ts";
 import { digest, type Item, offered, send, unseen, yes } from "./item.ts";
 import { buyBrief, cardOnly, deployBrief, headers, pushBrief } from "./offer.ts";
 import { Exact } from "./exact.tsx";
@@ -94,6 +95,7 @@ function Entry(props: { context: Context; item: Item; held: boolean; alone: bool
 
 function answers(context: Context, form: Form, items: readonly Item[]) {
   const [busy, setBusy] = createSignal(false);
+  const [editing, setEditing] = createSignal(false);
   const { sessionID, id } = form;
   const mark = digest({ form: id, root: sessionID, items });
   const act = async (work: () => Promise<unknown>) => {
@@ -124,12 +126,18 @@ function answers(context: Context, form: Form, items: readonly Item[]) {
     });
   return {
     busy,
+    editing,
     hold: () => reply({ decision: ["hold"] }),
     approve: (ids: readonly string[]) => reply({ decision: ids.map((id) => yes(mark, id)) }),
     changes: async () => {
-      let text = await context.ui.dialog.prompt({ title: "Request changes" });
-      while (text?.trim() && !(await reply({ decision: ["hold"], changes: text })))
-        text = await context.ui.dialog.prompt({ title: "Request changes", value: text });
+      setEditing(true);
+      try {
+        let text = await context.ui.dialog.prompt({ title: "Request changes" });
+        while (text?.trim() && !(await reply({ decision: ["hold"], changes: text })))
+          text = await context.ui.dialog.prompt({ title: "Request changes", value: text });
+      } finally {
+        setEditing(false);
+      }
     },
     say: (text: string) =>
       act(() => {
@@ -152,6 +160,12 @@ function Offer(props: {
   const [held, setHeld] = createSignal<readonly string[]>([]);
   const [open, setOpen] = createSignal(false);
   const [seen, setSeen] = createSignal(false);
+  const chat = composer(
+    context.data.session,
+    { form: form.id, root: form.sessionID, items },
+    createMemo(() => seen() && !held().length && !reply.busy() && !reply.editing()),
+  );
+  onCleanup(() => chat?.dispose());
   let scroll: ScrollBoxRenderable | undefined;
   const timer = setTimeout(() => setSeen(true), GUARD_MS);
   onCleanup(() => clearTimeout(timer));
@@ -177,6 +191,7 @@ function Offer(props: {
       const text = input.plainText;
       const marked = input.extmarks.getAll().length > 0;
       const empty = !text.trim() && !marked;
+      chat?.snapshot(queued || marked || event?.repeated ? undefined : text);
       if (!empty && (marked || !send(text))) return false;
       event?.preventDefault();
       event?.stopPropagation();

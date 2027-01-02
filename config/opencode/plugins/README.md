@@ -985,10 +985,11 @@ One call offers a set of 1–8 `effects` in the order they run, and queues one *
 Invalid input fails instead of being trimmed or clipped, and an `execute.before` hook rejects extra properties before the tool runs.
 
 Only a running top-level Collab can call it, and only one offer or running set can exist per session.
-The form opens at idle only if the completed local call is the turn's last tool, with stored input and `{ handoff: "publish" }` metadata matching the offer.
-New input, a new execution, inbox items, a move or a deletion normally drop the offer and cancel an open form.
-A model switch, an instruction update (a `system` message) or a compaction within the turn doesn't.
-After a restart or once the server queues urgent mail for a session with an open card, [automatic messages leave the card open](#cards-after-a-restart).
+The form opens at idle only after the offering execution succeeds, with stored input and `{ handoff: "publish" }` metadata matching the completed local call.
+Publish must be the last tool before idle or the next automatic message.
+[Automatic messages](#cards-after-a-restart) leave queued and open offers in place, even through later background turns and reloads.
+New input from Cullyn or a guest, a move or a deletion drops the offer and cancels an open form.
+A model switch, an instruction update (a `system` message) or a compaction doesn't.
 
 If the work is wrong or has changed, call `publish({ withdraw: true })` alone to take back the unanswered card.
 This also works before the card opens and while he can still approve a closed card.
@@ -1142,11 +1143,31 @@ It calls `gh api` for GitHub and `gt api` for Gitea with fixed arguments and the
 If the reply is lost, it looks for the post, and an unclear result counts as spent.
 [Guard](#guard) refuses every other way of posting that it can see.
 
+### Approving the open set in chat
+
+If Cullyn clearly says to ship the whole set now, Collab calls `publish({ yes: "<his whole message verbatim>" })` alone in that turn.
+He can discuss something else in the same message.
+Collab judges intent from the whole message and its context.
+A question alone, a quote, a condition, a partial yes, a reservation, a hold or an unclear target gives no approval.
+
+The server checks who spoke, what he saw and whether the offer still matches.
+It accepts one direct, plain-text steer for a confirmed open set of ordinary pushes and deploys only.
+It excludes sensitive and force pushes, posts, buys, queued messages and guest sessions.
+Use the card to hold back items or request changes.
+
+The composer binds the message to the whole card with its form ID and digest in `metadata.post`.
+Lab must also send a `seen_at` later than the opening.
+The marker alone approves nothing, and an older client that omits it sends ordinary chat.
+The message closes the card as usual.
+Publish checks the whole stored message against the steer, rejects newer input, then repeats the same target and commit checks as the shortcut below.
+The link expires ten minutes after submission, not ten minutes after the page loaded.
+A reload, withdrawal, replacement or new card breaks the link.
+
 ### Just send it
 
 The message "just send it" approves every push and deploy in the session's last offer, in any case and with an optional final period or exclamation mark.
 It has to be sent now, because a queued message approves nothing.
-Attachments, automations, mail and any other text approve nothing.
+Attachments, automations and mail never count. Other wording needs [Collab to confirm intent](#approving-the-open-set-in-chat).
 
 **For ordinary pushes and deploys from Lab**, the check depends on what the page showed when he sent the words:
 
@@ -1176,7 +1197,7 @@ The checks get 15 seconds, and a reload waits for them.
 If a reload hits while the card is still closing, nothing runs and a note says so.
 
 **After a card is gone**, its pushes and deploys stay approvable for an hour, across restarts too.
-That covers a card closed by his own message, by an automatic message or by a failed turn, and one that never opened.
+That covers a card closed by his own message and an offer that never opened, even if the offering turn failed.
 The server marks the saved offer with `until`, and a later offer replaces it.
 It keeps nothing if he answered or dismissed the card, the session withdrew it, the offer changed while the card was open or the card couldn't be closed.
 
@@ -1184,7 +1205,8 @@ If the offer no longer fits when he types the words, nothing runs and a note tel
 
 **These end the offer:**
 
-- He hit Stop after it, or interrupted the turn that made it.
+- He hit Stop after it, or the turn that made it was interrupted.
+- A guest sent a message in the session.
 - Its commits or destinations changed.
 - Its session moved, or another tool call followed it.
 - A newer offer replaced it before the message was stored.
@@ -1217,13 +1239,12 @@ The server repeats the offer checks, and the card returns only if all of these s
 - The session's stored call has the same input, and no other tool ran after it before the turn ended or an automatic message arrived.
 - The push targets, including the commit a force push replaces, and the posts' forge state are the same.
 - A local landing's topic branch is still at the offered commit, and master still contains its base.
-- The turn that made the offer wasn't interrupted.
+- The execution that made the offer succeeded.
 - The session hasn't moved since the offer, and no move is waiting.
 - The session has no newer input from Cullyn, which means what `humanInput` in `sessions/hold.ts` defines, a skill, a `!command`, an agent switch or a new `/goal`.
   - `/goal resume` doesn't count, because its message looks the same as the goal's automatic rounds.
 
-Automatic messages never close or replace a restored card, before or after it opens.
-The same rule applies to an open card once the server queues urgent mail for its session.
+Automatic messages never close or replace a fresh or restored card, before or after it opens.
 Automatic messages include a child's result, mail, an Ask check, an automation, an answer to another card and the host's restart notice.
 The turn they start can use tools, fail or be interrupted, and Cullyn can answer the card while it runs.
 A new offer has to wait until he answers, the session [withdraws the offer](#publish) or the card closes.
@@ -3949,7 +3970,8 @@ With no plan stored, a repeat of the last stop still works until the session is 
 The stop ends the plan as `end: true` does, takes back a waiting revision and closes question cards its agents asked.
 Those agents can't open new cards while the session is stopped.
 The session's own question cards stay open.
-An open Publish card closes with nothing sent, unless it [came back after a restart](#cards-after-a-restart).
+An open Publish card stays open unless the turn that offered it was interrupted.
+After Stop, chat cannot approve that offer.
 It leaves one line for the agent, which reaches the transcript with Cullyn's next message.
 
 An approved [set](#running-a-set) that is running finishes the item it's on, and the rest is not reached, even if Cullyn frees the session first.

@@ -215,6 +215,8 @@ export function cardOnly({ kind, target, body }: Pick<Item, "kind" | "target" | 
   return kind === "push" && pushBrief(target, body)?.push.force !== false ? "force push" : undefined;
 }
 
+export const ordinary = (set: readonly Item[]) => set.length > 0 && set.every((item) => !item.ask && !cardOnly(item));
+
 function revision(body: string) {
   const match = /^master ([a-f0-9]{40})\n([\w][\w./-]*) ([a-f0-9]{40})\n([\s\S]+)$/u.exec(body);
   if (!match) return;
@@ -311,15 +313,19 @@ const problems = (effects: readonly Effect[]) =>
 
 export const Call = Schema.Struct({
   effects: Schema.optionalKey(Input.fields.effects),
+  yes: Schema.optionalKey(Schema.NonEmptyString).annotate({
+    description:
+      "Only for a clear, unconditional yes to every ordinary push and deploy on the open card. Pass the whole newest user message verbatim, alone, in that turn. Never use a substring.",
+  }),
   report: Schema.optionalKey(Report),
   withdraw: Schema.optionalKey(Schema.Literal(true)).annotate({
     description:
       "Take back this session's unanswered Publish card if the work is wrong or has changed. Pass alone. An approved set keeps running.",
   }),
 }).check(
-  Schema.makeFilter(({ effects, report, withdraw }) => {
-    if ([effects, report, withdraw].filter(Boolean).length !== 1)
-      return "Pass exactly one of effects, report or withdraw.";
+  Schema.makeFilter(({ effects, report, withdraw, yes: words }) => {
+    if ([effects, report, withdraw, words].filter(Boolean).length !== 1)
+      return "Pass exactly one of effects, yes, report or withdraw.";
     return effects ? problems(effects) : true;
   }),
 );

@@ -1,4 +1,4 @@
-import { DateTime, Option, Schema } from "effect";
+import { type DateTime, Option, Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { opened, place } from "../mail/store.ts";
 import { humanInput } from "../sessions/hold.ts";
@@ -34,7 +34,7 @@ export function awaiting(sessionID: string, busy: DateTime.Utc | number | undefi
   return (
     !!entry &&
     !!busy &&
-    (entry.stays || entry.busy === (typeof busy === "number" ? busy : DateTime.toEpochMillis(busy))) &&
+    current(entry) &&
     entry.context.messageID === messageID &&
     matches(entry.context.id, entry.input, part)
   );
@@ -52,9 +52,10 @@ const lost = (type: string, data: string) => `coalesce(${type} = 'synthetic'
     WHEN 'generate_image' THEN printf(${notice('kind="image" id="%s" state="cancelled"', "Image request for %s was cancelled because the server restarted.")},
       ${data} ->> '$.metadata.jobID', ${data} ->> '$.metadata.path')
   END, 0)`;
-const queued = (session: string, except = "''") => `EXISTS (SELECT 1 FROM session_inbox
-  WHERE session_id = ${session} AND id IS NOT ${except} AND NOT ${lost("type", "payload")})`;
-const his = (data: "data" | "payload") => `(type IN ('skill', 'shell', 'agent-switched') OR (${humanInput(data, "lab")})
+const queued = `EXISTS (SELECT 1 FROM session_inbox WHERE session_id = s.id AND NOT ${lost("type", "payload")})`;
+export const his = (
+  data: "data" | "payload",
+) => `(type IN ('skill', 'shell', 'agent-switched') OR (${humanInput(data, "lab")})
   OR (${data} ->> '$.metadata.source' = 'goal' AND (type = 'user' OR ${data} ->> '$.description' GLOB 'Goal: *')))`;
 const spoken = `
   SELECT data FROM session_message WHERE session_id = ?1 AND seq > ?2 AND ${his("data")}
@@ -74,11 +75,7 @@ const completed = `
   WHERE ${eligible} AND s.id = ?1
     AND s.directory = ?5 AND s.workspace_id IS ?6
     AND m.id = ?3 AND m.type = 'assistant' AND json_extract(p.value, '$.id') = ?4
-    AND (?2 IS NULL OR (s.time_busy = ?2 AND ${rested}
-      AND NOT ${queued("s.id", "?7")}
-      AND (SELECT count(*) FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq AND i.type = 'idle') = 1
-      AND NOT EXISTS (SELECT 1 FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq
-        AND i.type NOT IN (${passive}) AND i.id IS NOT ?7)))
+    AND m.time_created >= ?2 AND m.data ->> '$.agent' = 'collab'
     AND NOT EXISTS (SELECT 1 FROM session_message i, json_each(${content("i")}) t
       WHERE i.session_id = s.id AND i.seq >= m.seq AND i.type = 'assistant'
         AND json_extract(t.value, '$.type') = 'tool' AND (i.seq > m.seq OR t.key > p.key)
@@ -92,15 +89,13 @@ export function here(entry: Entry) {
 
 const registering = `
   SELECT time_idle >= time_busy AND time_suspended IS NULL AS idle FROM session_v2 s
-  WHERE s.id = ?1 AND (?2 IS NULL OR s.time_busy = ?2) AND s.directory = ?3 AND s.workspace_id IS ?4
-    AND s.parent_id IS NULL AND s.time_archived IS NULL AND s.revert IS NULL
-    AND (?2 IS NULL OR NOT ${queued("s.id")})`;
+  WHERE ${eligible} AND s.id = ?1 AND s.directory = ?2 AND s.workspace_id IS ?3`;
 
 export function registration(entry: Entry) {
   const row = opened(entry.file, (db) =>
     db
-      .query<{ idle: number | null }, [string, number | null, string, string | null]>(registering)
-      .get(entry.context.sessionID, entry.stays ? null : entry.busy, entry.directory, entry.workspaceID ?? null),
+      .query<{ idle: number | null }, [string, string, string | null]>(registering)
+      .get(entry.context.sessionID, entry.directory, entry.workspaceID ?? null),
   );
   return !row ? "gone" : row.idle ? "idle" : "busy";
 }
@@ -123,23 +118,42 @@ export function replies(file: string, { sessionID: root, messageID, items = [] }
   });
 }
 
+const guest = (data: "data" | "payload") => `type = 'user' AND (
+  ${data} ->> '$.metadata.origin' = 'lab-guest'
+  OR (json_type(${data}, '$.metadata.sender') IS NOT NULL AND (
+    ${data} ->> '$.metadata.sender.kind' = 'owner'
+    AND ${data} ->> '$.metadata.sender.device' IN ('phone','desktop','shared')
+    AND json_remove(${data} -> '$.metadata.sender', '$.kind', '$.device') = '{}'
+  ) IS NOT TRUE))`;
 const strays = `
   WITH later AS (SELECT seq, type, data FROM session_message WHERE session_id = ?1
     AND seq > (SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2))
-  SELECT CASE
+  SELECT outcome, CASE
     WHEN EXISTS (SELECT 1 FROM later WHERE type = 'location-switched') THEN 'its session moved'
     WHEN EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type = 'move')
       THEN 'a move of its session was requested'
-    WHEN (SELECT data ->> '$.outcome' FROM later WHERE type = 'idle' ORDER BY seq LIMIT 1) = 'interrupted'
-      THEN 'the turn that offered it was interrupted' END AS why`;
+    WHEN EXISTS (SELECT 1 FROM later WHERE ${guest("data")})
+      OR EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND ${guest("payload")})
+      THEN 'a guest message reached this session'
+    WHEN outcome = 'interrupted' THEN 'the turn that offered it was interrupted' END AS why
+  FROM (SELECT (SELECT data ->> '$.outcome' FROM later WHERE type = 'idle' ORDER BY seq LIMIT 1) AS outcome)`;
 
-export const strayed = ({ file, context: { sessionID, messageID } }: Entry) =>
-  opened(file, (db) => db.query<{ why: string | null }, [string, string]>(strays).get(sessionID, messageID)?.why) ??
-  undefined;
+const historySince = ({ file, context: { sessionID, messageID } }: Entry) =>
+  opened(file, (db) =>
+    db.query<{ why: string | null; outcome: string | null }, [string, string]>(strays).get(sessionID, messageID)!,
+  );
 
-export const dropped = (entry: Entry) =>
-  (replies(entry.file, { ...entry.context, items: entry.rows.map(({ item }) => item) })?.includes(false) ?? true) ||
-  !!strayed(entry);
+export const strayed = (entry: Entry) => historySince(entry).why ?? undefined;
+
+export function cardFailure(entry: Entry) {
+  const { why, outcome } = historySince(entry);
+  return why ?? (outcome === "failed" ? "the turn that offered it failed" : undefined);
+}
+
+const superseded = (entry: Entry) =>
+  replies(entry.file, { ...entry.context, items: entry.rows.map(({ item }) => item) })?.includes(false) ?? true;
+
+export const dropped = (entry: Entry) => superseded(entry) || !!cardFailure(entry);
 
 const noted = `
   SELECT 1 FROM (SELECT data FROM session_message WHERE session_id = ?1 AND type = 'synthetic'
@@ -161,7 +175,11 @@ const last = `
 export const latest = (file: string, sessionID: string) =>
   opened(file, (db) => db.query<{ messageID: string; callID: string }, [string]>(last).get(sessionID) ?? undefined);
 
-export const valid = (entry: Entry) => current(entry) && !(entry.stays && dropped(entry)) && called(entry);
+export function valid(entry: Entry) {
+  if (!current(entry) || superseded(entry)) return false;
+  const { why, outcome } = historySince(entry);
+  return !why && outcome === "succeeded" && called(entry);
+}
 
 export const lasting = (entry: Entry) => !strayed(entry) && called(entry);
 
@@ -169,19 +187,8 @@ function called(entry: Entry) {
   const { sessionID, messageID, id } = entry.context;
   const rows = opened(entry.file, (db) =>
     db
-      .query<
-        { part: string; title: string | null },
-        [string, number | null, string, string, string, string | null, string | null]
-      >(completed)
-      .all(
-        sessionID,
-        entry.stays ? null : entry.busy,
-        messageID,
-        id,
-        entry.directory,
-        entry.workspaceID ?? null,
-        entry.chat?.messageID ?? null,
-      ),
+      .query<{ part: string; title: string | null }, [string, number, string, string, string, string | null]>(completed)
+      .all(sessionID, entry.busy, messageID, id, entry.directory, entry.workspaceID ?? null),
   );
   return (
     rows.length === 1 && !tag(rows[0].title ?? undefined)?.state && matches(id, entry.input, JSON.parse(rows[0].part))
@@ -192,7 +199,7 @@ const recent = `
   SELECT s.id AS sessionID, s.title, s.time_busy AS busy, s.workspace_id AS workspaceID, m.id AS messageID,
     m.time_created AS startedAt, p.value AS part
   FROM session_v2 s CROSS JOIN session_message m CROSS JOIN json_each(${content("m")}) p
-  WHERE ${eligible} AND ${rested} AND NOT ${queued("s.id")}
+  WHERE ${eligible} AND ${rested} AND NOT ${queued}
     AND s.time_busy >= ?1 AND m.session_id = s.id AND m.type = 'assistant'
     AND (?2 IS NULL OR (s.directory = ?2 AND s.workspace_id IS ?3))
     AND m.time_created >= s.time_busy AND m.data ->> '$.agent' = 'collab'
@@ -233,5 +240,4 @@ export function history(file: string, since: number, location?: { directory: str
   });
 }
 
-export const standing = (entry: Entry) =>
-  entry.chat?.admitted ? current(entry) && (!entry.stays || lasting(entry)) : valid(entry);
+export const standing = (entry: Entry) => (entry.chat?.admitted ? current(entry) && lasting(entry) : valid(entry));

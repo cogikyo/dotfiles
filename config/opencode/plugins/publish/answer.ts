@@ -35,18 +35,22 @@ const dismiss = Effect.fn("publish.dismiss")(function* (run: Run, entry: Entry, 
   return yield* detail(run, entry, info);
 });
 
+const interruptedWithdrawal = Effect.fn("publish.interruptedWithdrawal")(function* (run: Run, entry: Entry) {
+  const state = entry.form && (yield* dismiss(run, entry, entry.form).pipe(Effect.orElseSucceed(() => undefined)));
+  entry.kept = !!entry.form && state?.status !== "cancelled";
+  if (!entry.kept) entry.reason = "cancelled";
+  return false;
+});
+
 export const close = Effect.fn("publish.close")(function* (run: Run, entry: Entry) {
-  if (entry.reason === "reload" && withdrawn(entry)) {
-    const state = entry.form && (yield* dismiss(run, entry, entry.form).pipe(Effect.orElseSucceed(() => undefined)));
-    entry.kept = !!entry.form && state?.status !== "cancelled";
-    if (!entry.kept) entry.reason = "cancelled";
-    return false;
-  }
+  if (entry.reason === "reload" && withdrawn(entry)) return yield* interruptedWithdrawal(run, entry);
   if (!entry.form) return true;
   if (entry.sending) return false;
   const state = yield* detail(run, entry, entry.form);
   if (state?.status === "pending" && here(entry)) {
     yield* run.api.cancel({ sessionID: entry.context.sessionID, formID: entry.form.id });
+    const proof = run.proofs.get(entry.context.sessionID);
+    if (entry.reason === "session" && proof?.form === entry.form.id) proof.closed = true;
     return true;
   }
   if (state?.status === "answered") {
@@ -92,6 +96,7 @@ export const answer = Effect.fn("publish.answer")(function* (
   if (stored.status === "cancelled") return yield* closed(entry);
   if (!standing(entry)) return invalidate(entry, "session");
   if (stored.status === "pending" && !Deferred.isDoneUnsafe(entry.signal)) {
+    entry.openedAt ??= Date.now();
     entry.confirmed = true;
     const { sessionID } = entry.context;
     yield* run.saves
