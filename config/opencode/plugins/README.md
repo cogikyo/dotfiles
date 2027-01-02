@@ -2898,8 +2898,6 @@ After partial output, the host records the failed reply and starts a new one.
 The retry keeps the history through the last local tool that ran and drops any trailing partial output.
 That settled interrupt does not prevent a model switch if the retry finds every login closed.
 
-When recovery moves a role session or the default is capped at the first check, the plugin records the current model and effort.
-The next input with room on the role's default provider switches it back, unless the model or effort changed in the meantime.
 The plugin checks user prompts before admission.
 Synthetic input such as mail only triggers a check while the session is idle.
 
