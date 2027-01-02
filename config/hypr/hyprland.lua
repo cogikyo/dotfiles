@@ -332,7 +332,6 @@ hl.window_rule({
 })
 
 hl.layer_rule({ match = { namespace = [[^(hyprpaper)$]] }, order = 1 })
-hl.layer_rule({ match = { namespace = [[^(mpvpaper)$]] }, order = 0 })
 hl.layer_rule({ match = { namespace = [[^(eww-music|eww-computer)$]] }, no_anim = true })
 hl.layer_rule({
 	name = "launcher",

@@ -218,7 +218,7 @@ Alias lookup blocks installation and `dctl setup machine` if no installed kernel
 - The CPU lane contains the highest core's SMT siblings on machines with at least four cores; smaller machines have no lane.
   - System `CPUAffinity` excludes the lane; Bluetooth, rtkit, audio services, hyprd, and ewwd use it.
   - User-service drop-ins go under `/etc/systemd/user/<unit>.service.d/`, not the home config.
-  - Hyprd rebuilds and mpvpaper exclude the lane, with no explicit pinning when the record or lane is absent.
+  - Hyprd rebuilds exclude the lane, with no explicit pinning when the record or lane is absent.
 - `wifi=off` blacklists the recorded wireless drivers; `wifi=on` removes that blacklist.
 - Hyprland reads the record through `config/hypr/machine.lua`.
   - Brightness uses `brightnessctl` with `backlight=yes`; otherwise ddcutil uses each connected display's DDC bus found through sysfs.

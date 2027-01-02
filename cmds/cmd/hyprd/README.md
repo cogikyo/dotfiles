@@ -40,7 +40,7 @@ Logout stops both units.
 After a crash, systemd waits 100 ms before each restart, with no start limit.
 If systemd supplies no listener or an older binary has removed its socket, hyprd listens on the same path itself.
 
-The daemon applies the saved wallpaper mode and optionally waits for the network.
+The daemon optionally waits for the network.
 It waits for unlock before it restores eww widgets and the initial browser layouts, opens configured sessions, and selects the initial workspace.
 It also starts Spotify and, if the display profile allows it, GLava.
 Boot apps open after the password unlocks the session.
@@ -83,17 +83,11 @@ hyprd cycle left|right       # cycle monocle windows, otherwise focus left/right
 hyprd ws <n>                 # switch workspace with its transition animation
 hyprd ws up|down             # move active window between workspaces 1..6, skipping music (6)
 hyprd focus <class> [title]  # focus window by class, unhide if needed
-hyprd bg static|video        # save and apply the wallpaper mode
 ```
 
-`static` stops mpvpaper so hyprpaper's still shows, and `video` starts mpvpaper if it is not running.
-hyprd saves the mode in `$XDG_STATE_HOME/hyprd/bg` (default `~/.local/state/hyprd/bg`); a missing file means video.
-Init and lock release apply the saved mode.
-
-On a machine with a battery, video and lock-time desktop GLava run only on AC power, which hyprd reads from `/sys/class/power_supply`.
+On a machine with a battery, lock-time desktop GLava runs only on AC power, which hyprd reads from `/sys/class/power_supply`.
 It counts as on battery when a system battery reports `Discharging` and no Mains supply is `online`; USB supplies are ignored because a USB-C peripheral can report `online` while the battery drains.
-The daemon polls that every 2 seconds and converges on each change and at startup, so `hyprd rebuild` also stops a video or GLava that the current power state forbids.
-On battery the wallpaper stays static outside the first 60 seconds of a full lock, while the saved mode stays `video`, so plugging in restores it.
+The daemon polls that every 2 seconds and converges on each change and at startup, so `hyprd rebuild` also stops GLava when the current power state forbids it.
 Unlocked GLava follows the display profile's `glava` and stops in share mode.
 
 Monocle zooms the focused tiled window and parks its peers, including any shadow, as floats at the same size on `special:mono<n>`.
@@ -234,14 +228,14 @@ Startup also relaunches a lock when the compositor is locked without a client, a
 `hyprd rebuild` refuses while supervision is active; a lock requested during its restart handoff is deferred to the restarted daemon.
 
 On the first launch, the desktop cover runs after hyprd enters `lockbarrier` and before the lock client starts, with 2-second timeouts on cover helper commands.
-It saves the workspace, switches to the empty workspace 7, stops desktop GLava when on battery, tags the remaining GLava windows `lock`, holds notification toasts, closes eww widgets, and applies the saved wallpaper mode.
+It saves the workspace, switches to the empty workspace 7, stops desktop GLava when on battery, tags the remaining GLava windows `lock`, holds notification toasts, and closes eww widgets.
 The `glava-lock` rule in `config/hypr/hyprland.lua` drops tagged desktop GLava windows to 0.01 opacity.
 The opacity stays above 0 because Hyprland skips drawing a window at 0, which stops its frame callbacks and would stall GLava.
-Release removes the tag, restarts desktop GLava if the display profile wants it, restores the saved workspace, applies the saved wallpaper mode, restores widgets, and toasts the newest held notice.
+Release removes the tag, restarts desktop GLava if the display profile wants it, restores the saved workspace, restores widgets, and toasts the newest held notice.
 It also reconnects the configured Bluetooth device, except when releasing the greeter's boot lock.
 Lock and release do not touch Spotify or other media players.
 
-Hyprland's `misc:session_lock_xray` keeps the wallpaper layers rendering under the transparent lock surface, so the lock shows the live wallpaper in either mode.
+Hyprland's `misc:session_lock_xray` keeps the wallpaper layer rendering under the transparent lock surface, so the lock shows hyprpaper's wallpaper.
 hyprd passes the cover workspace to the lock client as `LOCK_COVER_WORKSPACE`.
 The lock UI shows the still image unless Hyprland reports that the focused workspace is the cover workspace, it has no windows, no window is pinned, no special workspace is open, and no layer-shell surface sits above the background layer.
 Until its first check returns, the lock surface on the focused monitor stays clear, and other monitors show the still; the still appears if the check fails or takes longer than 1 second.
@@ -481,7 +475,6 @@ eww integration:
 
 `cmds/config/hyprd.yaml` — overrides compiled defaults for:
 
-- `background` — mpvpaper display, video, and socket; `hyprd bg` owns the mode
 - `init` — network wait and initial workspace
 - `notify` — sounds, toast times, accent styles, focus routes, and filters
 - `displays` — [display profiles](#display-profiles)

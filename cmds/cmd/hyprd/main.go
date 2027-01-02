@@ -36,8 +36,6 @@ func main() {
 		cmdStatus()
 	case "init":
 		cmdInit()
-	case "bg":
-		cmdBG()
 	case "split":
 		cmdSplit()
 	case "hide":
@@ -325,7 +323,6 @@ func cmdShare() { sendCommand("share " + strings.Join(os.Args[2:], " ")) }
 
 func cmdQuiet() { sendCommand("quiet " + strings.Join(os.Args[2:], " ")) }
 func cmdQuery() { sendCommand("query " + strings.Join(os.Args[2:], " ")) }
-func cmdBG()    { sendCommand("bg " + requireArg("usage: hyprd bg {static|video}")) }
 func cmdWS()    { sendCommand("ws " + requireArg("usage: hyprd ws <number|up|down>")) }
 func cmdCycle() { sendCommand("cycle " + requireArg("usage: hyprd cycle <left|right>")) }
 func cmdEdit() {
@@ -523,7 +520,6 @@ Usage:
   hyprd health investigate [--dry-run] [id...]  Open OpenCode on the findings as an overlay on the agents kitty's learn tab (default: all open)
 
 Window commands:
-  hyprd bg static|video  Save and apply the wallpaper mode (still or video)
   hyprd hide             Toggle hide/show slave (special workspace)
   hyprd monocle          Toggle monocle (isolate focused window)
   hyprd float            Toggle floating (centered at monocle size)

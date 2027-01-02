@@ -200,13 +200,6 @@ func (d *Daemon) handleCommand(command string) string {
 			return fmt.Sprintf("error: %v", err)
 		}
 		return string(data)
-	case "bg":
-		bg := session.NewBG(&d.config.Load().Background)
-		result, err := bg.Execute(arg)
-		if err != nil {
-			return fmt.Sprintf("error: %v", err)
-		}
-		return result
 	case "split":
 		split := wm.NewSplit(d.hypr, d.state)
 		result, err := split.Execute(arg)

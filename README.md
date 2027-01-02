@@ -38,7 +38,7 @@
 - Display Server: [Wayland](https://wiki.archlinux.org/title/Wayland)
 - Compositor: [Hyprland](https://hyprland.org/)
 - Widgets: [eww](https://github.com/elkowar/eww)
-- Wallpaper: [mpvpaper](https://github.com/GhostNaN/mpvpaper)
+- Wallpaper: [hyprpaper](https://github.com/hyprwm/hyprpaper)
 
 </details>
 

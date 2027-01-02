@@ -84,9 +84,6 @@ func warnMissing(cfg *HyprConfig) {
 	warn := func(section string) {
 		fmt.Fprintf(os.Stderr, "hyprd: warning: %q section missing from config\n", section)
 	}
-	if cfg.Background.Display == "" {
-		warn("background")
-	}
 	if cfg.Init.NetworkTimeout == 0 {
 		warn("init")
 	}

@@ -20,16 +20,15 @@ import (
 
 // HyprConfig configures hyprd window and session behavior.
 type HyprConfig struct {
-	Background BackgroundConfig      `yaml:"background"`
-	Bluetooth  BluetoothConfig       `yaml:"bluetooth"`
-	Init       InitConfig            `yaml:"init"`
-	Notify     NotifyConfig          `yaml:"notify"`
-	VPN        VPNConfig             `yaml:"vpn"`
-	Displays   DisplayProfiles       `yaml:"displays"`
-	Split      SplitStart            `yaml:"split"`
-	Tabs       map[string]TabProfile `yaml:"tabs"`
-	Sessions   SessionsConfig        `yaml:"sessions"`
-	Open       OpenConfig            `yaml:"open"`
+	Bluetooth BluetoothConfig       `yaml:"bluetooth"`
+	Init      InitConfig            `yaml:"init"`
+	Notify    NotifyConfig          `yaml:"notify"`
+	VPN       VPNConfig             `yaml:"vpn"`
+	Displays  DisplayProfiles       `yaml:"displays"`
+	Split     SplitStart            `yaml:"split"`
+	Tabs      map[string]TabProfile `yaml:"tabs"`
+	Sessions  SessionsConfig        `yaml:"sessions"`
+	Open      OpenConfig            `yaml:"open"`
 }
 
 // VPNConfig lists NetworkManager VPN profiles that can be loaded from secrets.
@@ -65,13 +64,6 @@ type InitConfig struct {
 type BluetoothConfig struct {
 	Enabled bool   `yaml:"enabled"`
 	Device  string `yaml:"device"`
-}
-
-// BackgroundConfig controls the mpvpaper video wallpaper.
-type BackgroundConfig struct {
-	Display string `yaml:"display"` // monitor name, or "auto" to use Hyprland's active output
-	Video   string `yaml:"video"`   // wallpaper video path
-	Socket  string `yaml:"socket"`  // mpv IPC socket path
 }
 
 // ╭──────────────────────────────────────────────────────────────────────────────╮

@@ -1,4 +1,4 @@
-// Package session manages desktop session startup, workspace layouts, lock flows, wallpaper, sharing, and selection.
+// Package session manages desktop session startup, workspace layouts, lock flows, sharing, and selection.
 package session
 
 import (
@@ -41,18 +41,13 @@ func NewInit(h *hypr.Client, s *state.State, lock *Lock, share *Share, notices *
 	return &Init{hypr: h, state: s, lock: lock, share: share, notices: notices}
 }
 
-// Execute applies the background, optionally waits for the network, then waits for full lock release before restoring widgets, browsers, and sessions.
+// Execute optionally waits for the network, then waits for full lock release before restoring widgets, browsers, and sessions.
 // It then runs startup commands and selects the initial workspace.
 //
 // Inter-dispatch sleeps are tuned for Hyprland to settle; shortening them races layout application.
 func (i *Init) Execute() (string, error) {
 	cfg := i.state.GetConfig()
 	init := cfg.Init
-
-	if err := EnsureBG(&cfg.Background); err != nil {
-		return "", fmt.Errorf("background: %w", err)
-	}
-	fmt.Println("hyprd init: background ready")
 
 	next := setupNext()
 	online := true

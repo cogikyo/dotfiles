@@ -47,7 +47,6 @@ const (
 	releasePoll   = time.Second
 	releaseGrace  = 2 * time.Second
 	coverTimeout  = 2 * time.Second
-	videoGrace    = 60 * time.Second
 )
 
 const (
@@ -479,7 +478,6 @@ func (l *Lock) cover() {
 		}
 	}
 	l.mu.Unlock()
-	videoUntil.Store(time.Now().Add(videoGrace).UnixNano())
 
 	if err := l.hypr.FocusWorkspace(coverWorkspace); err != nil {
 		fmt.Fprintf(os.Stderr, "hyprd lock: switch to workspace %d: %v\n", coverWorkspace, err)
@@ -487,12 +485,6 @@ func (l *Lock) cover() {
 	SyncGLava(l.state, true)
 	l.tagGLava("+" + glavaTag)
 	l.enterBlackout()
-	cfg := l.state.GetConfig()
-	go func() {
-		if err := EnsureBG(&cfg.Background); err != nil {
-			fmt.Fprintf(os.Stderr, "hyprd lock: background: %v\n", err)
-		}
-	}()
 }
 
 func (l *Lock) tagGLava(tag string) {
@@ -838,16 +830,12 @@ func closeEwwWidgets() {
 // exitBlackout requires l.mu to be held.
 func (l *Lock) exitBlackout(saved *lockState) error {
 	defer l.setBlackout(false)
-	videoUntil.Store(0)
 	cfg := l.state.GetConfig()
 	l.tagGLava("-" + glavaTag)
 	SyncGLava(l.state, false)
 	err := l.hypr.FocusWorkspace(saved.workspace)
 	if err == nil {
 		l.state.SetWorkspace(saved.workspace)
-	}
-	if err := EnsureBG(&cfg.Background); err != nil {
-		fmt.Fprintf(os.Stderr, "hyprd lock: background: %v\n", err)
 	}
 
 	if bt := cfg.Bluetooth; bt.Enabled && bt.Device != "" && !l.boot {
